@@ -1,7 +1,7 @@
 How to install
 ==============
 
-**Docker is the recommended/default installation for SCRIMP v1.3.0.**
+**Docker is the recommended/default installation for SCRIMP v1.3.1.**
 The published Linux/AMD64 image provides a precompiled environment
 containing Python, GetFEM 5.5, PETSc/SLEPc (complex), MUMPS, OpenMPI and
 SCRIMP itself. User simulations and their outputs live in an
@@ -26,16 +26,14 @@ user.
    <https://github.com/g-haine/scrimp/releases/tag/v1.3.0>`_.
    Windows/macOS/ARM64 remain best-effort.
 
-.. warning::
+.. important::
 
-   **Nonlinear time-mass correctness (proposed v1.3.1 patch,
-   not yet released):** unannotated nonlinear ``dt=True``
-   expressions such as ``h*p.Test_p`` differentiate the full
-   product, not automatically only momentum. For the physical
-   time-mass term ``h * d_t(p)``, use
-   ``dt_variables=("p",)`` with the corrected branch/release.
-   This option does not silently alter preexisting user bricks.
-   See :doc:`nonlinear_mass`, issue #34 and draft PR #33.
+   **v1.3.1 nonlinear time-mass correctness:** the previous unannotated
+   nonlinear ``dt=True`` expression ``h*p.Test_p`` differentiates
+   the complete product, not automatically only momentum. To express
+   the physical partial derivative ``h * d_t(p)``, supply
+   ``dt_variables=("p",)``. Existing user bricks are not silently
+   migrated; see :doc:`nonlinear_mass`, issue #34 and merged PR #33.
 
 Default: precompiled Docker and standalone project
 --------------------------------------------------
@@ -44,7 +42,7 @@ Default: precompiled Docker and standalone project
    Docker Desktop). VS Code and Dev Containers are recommended for
    editing/debugging but **not required** for command-line execution.
 2. Download the matching
-   ``scrimp-project-template.zip`` asset from the SCRIMP v1.3.0
+   ``scrimp-project-template-v1.3.1.zip`` asset from the SCRIMP v1.3.1
    GitHub Release and unpack it into your own project directory. The
    release ZIP embeds the **validated** image reference in
    ``.devcontainer/devcontainer.json``.
@@ -52,7 +50,7 @@ Default: precompiled Docker and standalone project
 
    .. code-block:: bash
 
-      docker pull ghcr.io/g-haine/scrimp:1.3.0
+      docker pull ghcr.io/g-haine/scrimp:1.3.1
 
 4. Open the project directory in VS Code and choose
    **Dev Containers: Reopen in Container**. In its terminal, run:
@@ -75,7 +73,7 @@ Default: precompiled Docker and standalone project
       docker run --rm --user "$(id -u):$(id -g)" \
           -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
           -v "$PWD:/work:rw" -w /work \
-          ghcr.io/g-haine/scrimp:1.3.0 \
+          ghcr.io/g-haine/scrimp:1.3.1 \
           python simulations/first_simulation.py
 
    On Docker Desktop, permissions and mount semantics differ; consult
@@ -86,9 +84,10 @@ The complete standalone workspace, release ZIP generation, explicit
 image tags and F5 debugging are documented in :doc:`vscode`.
 The distribution qualification contract (including exact source
 revision, image metadata, host CSV and MPI tests) is documented
-in ``docs/V130_DOCKER_FIRST_RELEASE_GATE.md``. All required
-Linux/AMD64 distribution checks have passed; that does not
-qualify other platforms.
+in ``docs/V130_DOCKER_FIRST_RELEASE_GATE.md`` for the
+immutable 1.3.0 base. The v1.3.1 corrective release qualification
+is in ``docs/V131_NONLINEAR_DT_RELEASE_GATE.md``.
+The accepted Linux/AMD64 checks do not qualify other platforms.
 
 Alternative: native Conda installation
 --------------------------------------

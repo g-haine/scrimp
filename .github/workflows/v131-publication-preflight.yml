@@ -1,0 +1,22 @@
+name: SCRIMP v1.3.1 public release workflow preflight
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [release/1.3.1-preparation]
+
+jobs:
+  release-workflow-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'PyYAML>=6,<7'
+      - name: Parse v1.3.1 publication YAML and syntax-check every Bash step
+        run: python scripts/check-v131-publication-workflow.py

@@ -3,7 +3,7 @@
 Changes to SCRIMP are recorded here. See also the
 [GitHub releases](https://github.com/g-haine/scrimp/releases).
 
-## 1.3.1 — proposed corrective release (not tagged/published)
+## 1.3.1 — nonlinear partial-time mass corrective release
 
 ### Nonlinear partial-time mass semantics (issue #34, draft PR #33)
 

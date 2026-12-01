@@ -1,0 +1,386 @@
+name: SCRIMP v1.3.1 — qualify, publish and independently verify
+
+# Trigger on the release-metadata merge into master. Never on a draft
+# branch or a release-candidate Docker build. Publishes only after
+# all numerical/documentation/user-project gates have passed.
+on:
+  push:
+    branches: [master]
+    paths:
+      - setup.py
+      - .github/workflows/v131-publish.yml
+  workflow_dispatch:
+
+concurrency:
+  group: scrimp-v131-publish
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/g-haine/scrimp:1.3.1
+  TAG: v1.3.1
+  BASE: ghcr.io/g-haine/scrimp:1.3.0@sha256:737f58f12475723c0924f25528a0794a767fe6051dbecbd80a194d3b15eb3f01
+
+jobs:
+  qualify-and-draft:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: write
+      packages: write
+    outputs:
+      source_sha: ${{ steps.version.outputs.source_sha }}
+      image_digest: ${{ steps.push.outputs.image_digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Guard version, exact master HEAD and absence of public tag
+        id: version
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse --abbrev-ref HEAD)" = "HEAD" || true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-remote origin "refs/tags/$TAG")" = ""
+          python - <<'PY'
+          import ast
+          from pathlib import Path
+          tree=ast.parse(Path("setup.py").read_text())
+          versions=[ast.literal_eval(k.value)
+                    for n in ast.walk(tree) if isinstance(n,ast.Call)
+                    and isinstance(n.func,ast.Attribute)
+                    and n.func.attr=="setup" for k in n.keywords
+                    if k.arg=="version"]
+          assert versions==["1.3.1"],versions
+          text=Path("docs/source/conf.py").read_text()
+          assert "release = '1.3.1'" in text
+          assert "version = '1.3.1'" in text
+          print("PASS_V131_RELEASE_VERSION_GUARD")
+          PY
+          echo "source_sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Clean wheel/source archives, source regressions and strict Sphinx
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip setuptools wheel build sphinx sphinx_rtd_theme
+          python tests/test_partial_dt_mass.py
+          python tests/test_v130_docker_first_source.py
+          python scripts/audit-v130-wheel.py
+          python scripts/audit-v130-sdist.py
+          python -m build --wheel --sdist
+          test -s dist/scrimp-1.3.1-py3-none-any.whl
+          test -s dist/scrimp-1.3.1.tar.gz
+          python -m sphinx -n -W --keep-going -b html docs/source docs/build
+          python -m sphinx -n -W --keep-going -b latex docs/source docs/build/latex
+          test -s docs/build/nonlinear_mass.html
+          test -s docs/build/latex/scrimp.tex
+
+      - name: Compile strict Sphinx PDF
+        uses: xu-cheng/latex-action@v2
+        with:
+          root_file: scrimp.tex
+          working_directory: docs/build/latex/
+
+      - name: Preserve version-matched PDF
+        run: |
+          test -s docs/build/latex/scrimp.pdf
+          cp docs/build/latex/scrimp.pdf dist/SCRIMP_v1.3.1_Documentation.pdf
+
+      - name: Build exact-source image from isolated Git-tracked context
+        run: |
+          set -euo pipefail
+          docker pull "$BASE"
+          stage="$(mktemp -d -t scrimp-v131-publish-XXXXXXXX)"
+          trap 'rm -rf -- "$stage"' EXIT
+          python scripts/audit-v130-docker-context.py --stage-to "$stage"
+          cp docker/Dockerfile.v131-patch "$stage/docker/Dockerfile.v131-patch"
+          test -s "$stage/scrimp/utils/partial_mass.py"
+          docker build \
+            -f "$stage/docker/Dockerfile.v131-patch" \
+            --build-arg "SCRIMP_REVISION=$GITHUB_SHA" \
+            --build-arg SCRIMP_IMAGE_VERSION=1.3.1 \
+            -t "$IMAGE" "$stage"
+          test "$(docker image inspect "$IMAGE" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$GITHUB_SHA"
+          test "$(docker image inspect "$IMAGE" --format '{{ index .Config.Labels "org.opencontainers.image.version" }}')" = "1.3.1"
+          docker run --rm "$IMAGE" python -c "import importlib.metadata as m, scrimp; assert m.version('scrimp')=='1.3.1';print('SCRIMP image source:',scrimp.__file__)"
+
+      - name: Native nonlinear mass IFunction and IJacobian MPI1/MPI2
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          docker run --rm "$IMAGE" python tests/test_partial_dt_mass.py | tee artifacts/mass-source.log
+          for n in 1 2; do
+            docker run --rm "$IMAGE" mpiexec --oversubscribe --bind-to none -n "$n" \
+              python sandbox/probe_partial_dt_mass_native.py \
+              2>&1 | tee "artifacts/mass-${n}.log"
+            grep -q PASS_PARTIAL_NONLINEAR_DT_NATIVE "artifacts/mass-${n}.log"
+            docker run --rm -e SCRIMP_PARTIAL_MASS_MIXED=1 "$IMAGE" \
+              mpiexec --oversubscribe --bind-to none -n "$n" \
+              python sandbox/probe_partial_dt_mass_native.py \
+              2>&1 | tee "artifacts/mixed-${n}.log"
+            grep -q '"mass_configuration": "two_selective_bricks"' "artifacts/mixed-${n}.log"
+            grep -q PASS_PARTIAL_NONLINEAR_DT_NATIVE "artifacts/mixed-${n}.log"
+          done
+
+      - name: Actual nonlinear Saint-Venant BDF2 physical MPI1/MPI2
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/physical_1 artifacts/physical_2
+          for n in 1 2; do
+            docker run --rm \
+              --user "$(id -u):$(id -g)" -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+              -e OMP_NUM_THREADS=1 -e SCRIMP_GETFEM_MATRIX_MODE=distributed \
+              -e SCRIMP_GETFEM_BRIDGE_DISTRIBUTED=coo \
+              -e SCRIMP_MATRIX_MEMORY_MODE=compact \
+              -e PYTHONPATH=/workspace/scrimp \
+              -v "$PWD/artifacts:/artifacts" --workdir "/artifacts/physical_$n" \
+              "$IMAGE" mpiexec --oversubscribe --bind-to none -n "$n" \
+              python /workspace/scrimp/sandbox/probe_v130_issue28_shallow_short_physical.py \
+                --out "/artifacts/physical_$n" --dt 0.0001 --final-time 0.0003 \
+              2>&1 | tee "artifacts/physical-${n}.log"
+            grep -q PASS_SHORT_PHYSICAL_TIME_GATE "artifacts/physical-${n}.log"
+            test -s "artifacts/physical_$n/shallow_short_physical.json"
+          done
+
+      - name: Build stable-tag project ZIP and exercise host-persistent outputs
+        run: |
+          set -euo pipefail
+          python scripts/package-scrimp-project-template.py \
+            --output dist/scrimp-project-template-v1.3.1.zip --image "$IMAGE"
+          mkdir -p artifacts/starter
+          python - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          import json
+          with ZipFile('dist/scrimp-project-template-v1.3.1.zip') as archive:
+              assert archive.testzip() is None
+              assert all(not x.startswith('/') and '..' not in Path(x).parts
+                         for x in archive.namelist())
+              d=json.loads(archive.read('scrimp-project/.devcontainer/devcontainer.json'))
+              assert d['image']=='ghcr.io/g-haine/scrimp:1.3.1',d
+              archive.extractall('artifacts/starter')
+          PY
+          project="$PWD/artifacts/starter/scrimp-project"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+            -v "$project:/work:rw" -w /work "$IMAGE" \
+            python simulations/first_simulation.py | tee artifacts/starter-oscillator.log
+          test -s "$project/outputs/oscillator.csv"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+            -v "$project:/work:rw" -w /work "$IMAGE" \
+            mpiexec --oversubscribe --bind-to none -n 2 python simulations/mpi_check.py \
+            | tee artifacts/starter-mpi2.log
+          grep -q 'PASS: MPI startup and SCRIMP import' artifacts/starter-mpi2.log
+          echo PASS_V131_FINAL_PREPUBLICATION_NATIVE_AND_STARTER | tee artifacts/summary.txt
+
+      - name: Log in to GHCR for the stable image
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image and obtain immutable OCI digest
+        id: push
+        run: |
+          set -euo pipefail
+          docker push "$IMAGE"
+          digest="$(docker buildx imagetools inspect "$IMAGE" | sed -n 's/^Digest:[[:space:]]*//p' | head -n1)"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "image_digest=$digest" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$digest" > artifacts/oci-digest.txt
+          printf 'Image: %s@%s\n' "$IMAGE" "$digest"
+
+      - name: Generate exact-provenance release notes and checksums
+        run: |
+          set -euo pipefail
+          digest="$(cat artifacts/oci-digest.txt)"
+          cat > dist/SCRIMP_v1.3.1_RELEASE_NOTES.md <<EOF
+          # SCRIMP v1.3.1 — nonlinear mass semantics corrective release
+
+          **Source commit:** \`$GITHUB_SHA\` (tag \`v1.3.1\`).
+          **Docker image:** \`$IMAGE\`.
+          **Immutable OCI digest:** \`$digest\`.
+          **Base numerical image:** \`$BASE\` (GetFEM, PETSc, SLEPc, MUMPS and MPI retained).
+          **Platform qualified:** Ubuntu 24.04/amd64, native MPI1/MPI2.
+
+          ## Important physics correction
+
+          A nonlinear \`dt=True\` weak brick \`h*p.Test_p\` with the legacy
+          semantics computes \`d_t(h*p)=h*d_t(p)+p*d_t(h)\`. The physical
+          Saint-Venant momentum equation instead requires \`h*d_t(p)\`.
+          This release adds the explicit opt-in \`dt_variables=("p",)\`
+          to nonlinear time-mass bricks; the state-dependent Newton
+          Jacobian retains all coefficient variations.
+
+          **Migration required:** unannotated bricks preserve their old
+          semantics for backwards compatibility. Users with partial
+          nonlinear time derivatives must explicitly declare which
+          states are differentiated. The previously released v1.3.0
+          remains immutable.
+
+          ## Measured numerical acceptance
+
+          - Full canonical inviscid Saint-Venant residual/Jacobian MPI1/MPI2,
+            genuine physical BDF2 time steps and MPI parity: PASS.
+          - Distinct nonlinear mass bricks with different time selectors,
+            native GetFEM/PETSc MPI1/MPI2: PASS.
+          - Independent rotating viscous controlled LHMNC 2027 A/B study:
+            maximum energy accounting defect reduced by about **546x**
+            (open) and **1310x** (closed), at T=12, h=0.25, dt=0.01.
+          - Two-mesh study h=0.25 to 0.20 confirms robust integral
+            balances and level regulation, **not** field-level spatial
+            convergence. Transient kinetic energy remains sensitive
+            to spatial resolution (up to 15.86% at t=0.97).
+          - Full image-internal nonlinear mass and BDF2 SWE tests MPI1/MPI2;
+            standalone project extracted and real oscillator CSV persisted
+            on the host; MPI2 user startup: PASS.
+
+          ## Installation
+
+          Pull \`$IMAGE\` and use the attached version-matched
+          \`scrimp-project-template-v1.3.1.zip\`. Its Dev Container uses
+          precisely this image tag. The wheel/sdist are attached for
+          advanced installations; numerical GetFEM/PETSc dependencies
+          are qualified via Docker on Ubuntu/amd64.
+
+          The numerical method does not promise exact discrete energy
+          conservation or asymptotic stabilisation without mass loss.
+          See \`docs/source/nonlinear_mass.rst\`, \`docs/V131_SPATIAL_QUALIFICATION_20261201.md\`,
+          issue #34 and merged PR #33.
+          EOF
+          sha256sum \
+            dist/scrimp-1.3.1-py3-none-any.whl \
+            dist/scrimp-1.3.1.tar.gz \
+            dist/scrimp-project-template-v1.3.1.zip \
+            dist/SCRIMP_v1.3.1_Documentation.pdf \
+            dist/SCRIMP_v1.3.1_RELEASE_NOTES.md > dist/SHA256SUMS
+          test -s dist/SHA256SUMS
+          sha256sum -c dist/SHA256SUMS
+
+      - name: Create immutable annotated tag and DRAFT GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "SCRIMP v1.3.1: nonlinear partial-time mass fix ($GITHUB_SHA)"
+          git push origin "refs/tags/$TAG"
+          gh release create "$TAG" \
+            dist/scrimp-1.3.1-py3-none-any.whl \
+            dist/scrimp-1.3.1.tar.gz \
+            dist/scrimp-project-template-v1.3.1.zip \
+            dist/SCRIMP_v1.3.1_Documentation.pdf \
+            dist/SCRIMP_v1.3.1_RELEASE_NOTES.md \
+            dist/SHA256SUMS \
+            --verify-tag --draft --title "SCRIMP v1.3.1 — nonlinear mass correctness" \
+            --notes-file dist/SCRIMP_v1.3.1_RELEASE_NOTES.md
+          gh release view "$TAG" --json isDraft,tagName \
+            --jq 'select(.isDraft == true and .tagName == "v1.3.1") | .tagName' | grep -q v1.3.1
+          echo PASS_V131_TAG_AND_DRAFT_RELEASE | tee -a artifacts/summary.txt
+
+      - name: Retain final qualification logs on any failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scrimp-v131-final-publish-evidence
+          path: |
+            artifacts/
+            dist/SHA256SUMS
+            dist/SCRIMP_v1.3.1_RELEASE_NOTES.md
+          if-no-files-found: warn
+          retention-days: 30
+
+  fresh-verify-and-publish:
+    needs: qualify-and-draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      packages: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v1.3.1
+          fetch-depth: 1
+
+      - name: Download the DRAFT release artifacts in a fresh runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ needs.qualify-and-draft.outputs.source_sha }}"
+          mkdir -p dist
+          gh release download "$TAG" --dir dist
+          sha256sum -c dist/SHA256SUMS
+          python - <<'PY'
+          from zipfile import ZipFile
+          import json
+          p='dist/scrimp-project-template-v1.3.1.zip'
+          with ZipFile(p) as z:
+              assert z.testzip() is None
+              d=json.loads(z.read('scrimp-project/.devcontainer/devcontainer.json'))
+              assert d['image']=='ghcr.io/g-haine/scrimp:1.3.1'
+          PY
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull and test the actual published GHCR image
+        run: |
+          set -euo pipefail
+          docker pull "$IMAGE"
+          digest="$(docker buildx imagetools inspect "$IMAGE" | sed -n 's/^Digest:[[:space:]]*//p' | head -n1)"
+          test "$digest" = "${{ needs.qualify-and-draft.outputs.image_digest }}"
+          test "$(docker image inspect "$IMAGE" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "${{ needs.qualify-and-draft.outputs.source_sha }}"
+          docker run --rm "$IMAGE" python -c "import importlib.metadata as m, scrimp; assert m.version('scrimp')=='1.3.1';print('PASS_V131_PUBLIC_IMAGE',scrimp.__file__)"
+          docker run --rm "$IMAGE" mpiexec --oversubscribe --bind-to none -n 2 \
+            python sandbox/probe_partial_dt_mass_native.py | tee fresh-mpi2.log
+          grep -q PASS_PARTIAL_NONLINEAR_DT_NATIVE fresh-mpi2.log
+
+      - name: New-workspace standalone project test from release ZIP
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          with ZipFile('dist/scrimp-project-template-v1.3.1.zip') as z:
+              assert all(not s.startswith('/') and '..' not in Path(s).parts
+                         for s in z.namelist())
+              z.extractall('fresh-project')
+          PY
+          project="$PWD/fresh-project/scrimp-project"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+            -v "$project:/work:rw" -w /work "$IMAGE" \
+            python simulations/first_simulation.py | tee fresh-oscillator.log
+          test -s "$project/outputs/oscillator.csv"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+            -v "$project:/work:rw" -w /work "$IMAGE" \
+            mpiexec --oversubscribe --bind-to none -n 2 \
+            python simulations/mpi_check.py | tee fresh-starter-mpi2.log
+          grep -q 'PASS: MPI startup and SCRIMP import' fresh-starter-mpi2.log
+
+      - name: Make the verified release PUBLIC, then close fixed issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --draft=false
+          gh release view "$TAG" --json isDraft,tagName \
+            --jq 'select(.isDraft == false and .tagName == "v1.3.1") | .tagName' | grep -q v1.3.1
+          gh issue close 34 --comment "Resolved and published as v1.3.1. Verified exact source SHA ${{ needs.qualify-and-draft.outputs.source_sha }}, official GHCR OCI digest ${{ needs.qualify-and-draft.outputs.image_digest }}, clean wheel/sdist, version-matched standalone project, native MPI1/MPI2 and host-persistent user outputs. The spatial-velocity scientific limitations remain documented."
+          echo "PASS: SCRIMP v1.3.1 public release verified and issue #34 closed"

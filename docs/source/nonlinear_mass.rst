@@ -1,13 +1,13 @@
 Nonlinear mass matrices and selected time derivatives (v1.3.1)
 =================================================================
 
-.. warning::
+.. important::
 
-   This chapter describes the **proposed v1.3.1 correction** on the
-   `fix/nonlinear-dt-partial-mass` branch (issue #34, draft PR #33).
-   It is **not part of the immutable 1.3.0 release**. The user must
-   select the time-differentiated states explicitly in models
-   requiring partial nonlinear time derivatives.
+   This chapter describes the **v1.3.1 nonlinear time-mass
+   correction** (issue #34, merged PR #33). It is **not part of
+   the immutable v1.3.0 release**. Users must explicitly declare
+   differentiated states in models requiring partial nonlinear
+   time derivatives; a version update does not infer the physics.
 
 Distinguish a state-dependent mass from a product derivative
 --------------------------------------------------------------

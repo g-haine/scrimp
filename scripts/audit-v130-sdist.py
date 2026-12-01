@@ -7,7 +7,7 @@
 #
 # github: https://github.com/g-haine/scrimp
 
-"""Audit the v1.3.0 source distribution without importing native SCRIMP.
+"""Audit the active SCRIMP 1.3.x source distribution without importing native SCRIMP.
 
 Only Git-tracked Python package sources and package metadata are staged.
 No user simulations, untracked data, GetFEM, PETSc, or build directories
@@ -18,6 +18,7 @@ This verifies packaging integrity, not native scientific runtime behavior.
 from __future__ import annotations
 
 import argparse
+import ast
 from email.parser import Parser
 import json
 from pathlib import Path, PurePosixPath
@@ -29,7 +30,27 @@ import tempfile
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.3.0"
+
+
+def expected_package_version() -> str:
+    """Inspect the exact literal setuptools version in the active checkout."""
+    tree = ast.parse((ROOT / "setup.py").read_text(encoding="utf-8"))
+    setup_calls = [
+        call for call in ast.walk(tree)
+        if isinstance(call, ast.Call)
+        and isinstance(call.func, ast.Attribute)
+        and call.func.attr == "setup"
+    ]
+    assert len(setup_calls) == 1, "expected exactly one setuptools.setup call"
+    versions = [
+        ast.literal_eval(kw.value)
+        for kw in setup_calls[0].keywords if kw.arg == "version"
+    ]
+    assert len(versions) == 1 and versions[0] in ("1.3.0", "1.3.1"), versions
+    return versions[0]
+
+
+VERSION = expected_package_version()
 PREFIX = f"scrimp-{VERSION}"
 
 
@@ -164,7 +185,7 @@ def main() -> int:
             raise AssertionError("reconstructed wheel metadata mismatch")
 
     result = {
-        "schema": "scrimp-v130-sdist-audit-v1",
+        "schema": "scrimp-v13x-sdist-audit-v2",
         "status": "PASS_SDIST_TRACKED_PAYLOAD_REBUILT_WHEEL",
         "source_revision": revision,
         "sdist": str(archives[0]),
