@@ -13,23 +13,26 @@ Changing a simulation **never rebuilds** the SCRIMP Docker image.
 - **With native Conda:** SCRIMP and dependencies instead live in your
   activated Conda environment; this project directory stays the same.
 
-## Default: precompiled Docker image (SCRIMP v1.3.0)
+## Default: precompiled Docker image (SCRIMP v1.3.1)
 
-The stable, **public Linux/AMD64 image** is
-`ghcr.io/g-haine/scrimp:1.3.0`, qualified by immutable digest
-on a fresh Ubuntu runner. Windows/macOS and ARM64 compatibility
-are best-effort, not independently qualified. Pull the image:
+The Linux/AMD64 release image is `ghcr.io/g-haine/scrimp:1.3.1`,
+built from the already-qualified v1.3.0 native dependencies with the
+nonlinear partial-time mass correction. Use the immutable digest published
+in the GitHub Release when strict reproducibility is required.
+Windows/macOS and ARM64 compatibility remain best-effort rather than
+independently qualified. After the release is visible, pull:
 
 ```bash
-docker pull ghcr.io/g-haine/scrimp:1.3.0
+docker pull ghcr.io/g-haine/scrimp:1.3.1
 ```
 
-The **official v1.3.0 GitHub Release ZIP** selects this stable
-image in `.devcontainer/devcontainer.json`; end users need not
-edit it. Older source-tree templates may still select local
-`scrimp-mpi:v1.3.0-rc1`; to create a stable-image project from
-sources, pass
-`--image ghcr.io/g-haine/scrimp:1.3.0` to the generator.
+The version-matched `scrimp-project-template-v1.3.1.zip` from the
+[GitHub v1.3.1 Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.1)
+selects this exact Docker image in `.devcontainer/devcontainer.json`.
+New projects generated from these v1.3.1 sources select the same image
+unless `--image IMAGE:TAG` is used. **Existing independent projects
+are never silently rewritten.** Users whose nonlinear brick must
+represent `h*d_t(p)` should add `dt_variables=("p",)` explicitly.
 
 ## Option B: Docker image built locally
 
