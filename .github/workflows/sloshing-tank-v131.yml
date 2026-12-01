@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Static source checks: one Python file, correct partial-time mass, no ffmpeg
+      - name: "Static source checks - one Python file, correct partial-time mass, no ffmpeg"
         run: |
           set -euo pipefail
           python -m py_compile sandbox/sloshing_tank.py
@@ -29,7 +29,7 @@ jobs:
           assert 'dt_variables=("alpha_2",)' in code
           assert 'alpha_h*alpha_2*Test_alpha_2' in code
           assert 'PillowWriter(fps=fps)' in code
-          assert 'ffmpeg' not in code.lower().replace("no ffmpeg","")
+          assert 'FFMpegWriter' not in code and 'import subprocess' not in code
           assert 'def sloshing_tank(' in code
           assert 'def save_gif(' in code
           assert 'def synthetic_self_test(' in code
