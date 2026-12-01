@@ -8,22 +8,24 @@ The main objective of a **structure-preserving discretization** in the port-Hami
 
 **See the website for more information and documentation: https://g-haine.github.io/scrimp/**
 
-## Important: preparation of v1.3.1 nonlinear time-mass correction
+## SCRIMP v1.3.1: nonlinear partial-time mass correction
 
-**SCRIMP v1.3.0 is published. v1.3.1 is NOT released yet.**
-In v1.3.0, a nonlinear `dt=True` weak brick `h*p.Test_p`
-assembles the full product derivative `dt(h*p)`, including the
-physically spurious `p*dt(h)` contribution if the equation instead
-requires `h*dt(p)`. The proposed backward-compatible v1.3.1 patch
-adds the explicit selector `dt_variables=("p",)`; **existing
-unannotated nonlinear bricks keep their previous meaning**.
-Affected user models must explicitly opt in.
+SCRIMP **v1.3.1** contains an important numerical correctness fix.
+For a nonlinear `dt=True` weak brick, `h*p.Test_p` in v1.3.0
+differentiates the full product `d_t(h*p)`. If the physics requires
+only `h*d_t(p)`, use the new explicit selector
+`dt_variables=("p",)`. Omitting the selector intentionally retains
+the previous interpretation for backwards compatibility: **affected
+user weak bricks require an explicit migration**.
 
-See the [mathematical and migration guide](docs/source/nonlinear_mass.rst),
-[issue #34](https://github.com/g-haine/scrimp/issues/34),
-[draft PR #33](https://github.com/g-haine/scrimp/pull/33),
-and the [v1.3.1 acceptance plan](docs/V131_NONLINEAR_DT_RELEASE_GATE.md).
-The released v1.3.0 Git tag, Docker image and project ZIP are unchanged.
+Use the [v1.3.1 GitHub Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.1)
+and its matching Docker image **once the published release is verified**.
+The previous [v1.3.0 release](https://github.com/g-haine/scrimp/releases/tag/v1.3.0)
+and its image remain immutable. Consult the
+[mathematical and migration guide](docs/source/nonlinear_mass.rst),
+[scientific issue #34](https://github.com/g-haine/scrimp/issues/34),
+[merged PR #33](https://github.com/g-haine/scrimp/pull/33) and
+[release qualification record](docs/V131_NONLINEAR_DT_RELEASE_GATE.md).
 
 ## Important: GWFL matrices are not NumPy matrices
 
@@ -36,59 +38,53 @@ direction of a physical boundary control.
 See the [SCRIMP matrix notation and sign-check guide](docs/source/getfem_gwfl.rst)
 and the [official GetFEM GWFL documentation ("Explicit matrices")](https://getfem.org/userdoc/gasm_high.html#explicit-matrices).
 
-# Installation — Docker first for v1.3.0
+# Installation — Docker first, SCRIMP v1.3.1
 
-**The recommended v1.3.0 installation is the precompiled Docker image**, not a
-host-side Conda environment. Docker supplies SCRIMP with its tested Linux
-GetFEM 5.5, complex PETSc/SLEPc, MUMPS and MPI stack. User simulations and
-outputs remain in a **separate local project**, never in the image or the
-SCRIMP Git repository.
+The recommended installation is the precompiled Docker image
+`ghcr.io/g-haine/scrimp:1.3.1`, using the qualified GetFEM 5.5,
+complex PETSc/SLEPc, MUMPS and MPI numerical stack retained from
+v1.3.0. User simulations and output files live in a **separate
+local project**, not in the Docker image or SCRIMP source tree.
 
-**SCRIMP v1.3.0 (27 November 2026):** the stable
-[Git tag](https://github.com/g-haine/scrimp/tree/v1.3.0) and **public
-Linux/AMD64 Docker image** `ghcr.io/g-haine/scrimp:1.3.0`
-are available. The stable image is the **unchanged** qualified
-`dist-rc4` index (digest
-`sha256:737f58f12475723c0924f25528a0794a767fe6051dbecbd80a194d3b15eb3f01`),
-built from revision `17ae5a1ce063ff5481812dc73f3d3fc88c153c70`.
-A fresh Ubuntu 24.04/AMD64 runner passed the independent project ZIP,
-real oscillator/host CSV, MPI startup and native Heat--Wave MPI1/MPI2
-Hamiltonian parity
-([qualification evidence](https://github.com/g-haine/scrimp/actions/runs/46030753404)).
-The official user ZIP is a separate asset of the
-[v1.3.0 GitHub Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.0).
+**For version v1.3.1**, download
+`scrimp-project-template-v1.3.1.zip` from the
+[GitHub v1.3.1 Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.1),
+once published. It selects the matching image explicitly. Install
+Docker and optionally VS Code with the **Dev Containers** extension,
+then execute:
 
-**Recommended installation:**
+```bash
+docker pull ghcr.io/g-haine/scrimp:1.3.1
+```
 
-1. Install Docker, plus VS Code and its **Dev Containers** extension if desired.
-2. Download the **scrimp-project-template.zip** asset from the
-   [v1.3.0 GitHub Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.0) and extract it in your own simulations directory. The released ZIP
-   will refer to the verified Docker image explicitly.
-3. Pull the image and open the extracted project in VS Code:
+Open the extracted project in VS Code with **Dev Containers: Reopen
+in Container**, or launch it directly with Docker. In its terminal,
+run the genuine oscillator and an independent MPI startup check:
 
-   ```bash
-   docker pull ghcr.io/g-haine/scrimp:1.3.0
-   ```
+```bash
+python simulations/first_simulation.py
+mpiexec -n 2 python simulations/mpi_check.py
+```
 
-4. Choose **Dev Containers: Reopen in Container** and execute:
+The oscillator writes `outputs/oscillator.csv` **on the host**;
+the second command tests MPI initialization, not PDE physical parity.
+The v1.3.1 release qualification additionally includes native real
+Saint-Venant BDF2 integrations in MPI1/MPI2.
 
-   ```bash
-   python simulations/first_simulation.py
-   mpiexec -n 2 python simulations/mpi_check.py
-   ```
+**Previous v1.3.0 release (27 November 2026):** the unchanged
+[GitHub Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.0)
+provides the public `ghcr.io/g-haine/scrimp:1.3.0` image
+(immutable digest
+`sha256:737f58f12475723c0924f25528a0794a767fe6051dbecbd80a194d3b15eb3f01`).
+It is not the recommended version for models requiring selected nonlinear
+time-mass derivatives, but remains available for reproducibility.
 
-The first command runs a real port-Hamiltonian oscillator and writes
-`outputs/oscillator.csv` **on your computer**; the second checks MPI startup
-but is not a PDE parity test. A terminal-only Docker workflow is also
-supported, without VS Code. Linux/Ubuntu is the qualified baseline; Windows
-WSL2 and macOS are best effort, and Apple Silicon needs an explicitly
-compatible image/platform.
-
-For a locally compiled image, release-candidate preparation, host volume
-permissions and the terminal workflow, see the
-[installation guide](docs/source/install.rst),
-[first project guide](docs/source/vscode.rst) and
-[Docker distribution gates](docs/V130_DOCKER_FIRST_RELEASE_GATE.md).
+For volume permissions, independent project setup and further options,
+see the [installation guide](docs/source/install.rst),
+[VS Code first-project guide](docs/source/vscode.rst) and
+[v1.3.1 release qualification](docs/V131_NONLINEAR_DT_RELEASE_GATE.md).
+Linux/Ubuntu AMD64 is the qualified platform; Windows, macOS and ARM64
+remain best effort.
 
 ## Alternative: native Conda (existing installations and advanced users)
 
