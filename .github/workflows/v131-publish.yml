@@ -67,7 +67,7 @@ jobs:
       - name: Clean wheel/source archives, source regressions and strict Sphinx
         run: |
           set -euo pipefail
-          python -m pip install --upgrade pip setuptools wheel build sphinx sphinx_rtd_theme
+          python -m pip install --upgrade pip setuptools wheel build sphinx sphinx_rtd_theme 'numpy>=1.24,<3'
           python tests/test_partial_dt_mass.py
           python tests/test_v130_docker_first_source.py
           python scripts/audit-v130-wheel.py
