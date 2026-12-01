@@ -30,6 +30,7 @@ from scrimp.utils.matrix_memory import (
     alias_readonly_linear_tangent, add_mass_hessian_fd_reused,
 )
 from scrimp.utils.phase_memory_audit import PhaseMemoryAudit
+from scrimp.utils.partial_mass import time_column_mask, project_time_direction, retain_time_columns
 from scrimp.utils.power_integration import integrate_port_power
 from scrimp.utils.power_sampling import select_port_power_sampling
 from scrimp.utils.example_output import output_root, output_folder, output_file
@@ -1772,6 +1773,30 @@ class DPHS:
         if not any(brick.get_explicit() for brick in self.bricks.values()):
             return
         self._freeze_explicit_rhs(ts.getTime(), ts.getSolution())
+
+    def _selective_dt_mass_bricks(self):
+        """Return all nonlinear dt bricks if some use partial time derivatives."""
+        bricks = [
+            brick for brick in self.bricks.values()
+            if brick.get_dt() and not brick.get_linear()
+        ]
+        return bricks if any(
+            brick.get_dt_variables() is not None for brick in bricks
+        ) else []
+
+    def _assemble_single_nl_mass_tangent(self, brick, target):
+        """Assemble GetFEM's full DQ for just one nonlinear dt brick."""
+        brick.enable_id_bricks(self.gf_model)
+        try:
+            self.gf_model.assembly(option="build_matrix")
+            convert_gmm_to_petsc(
+                self.gf_model.tangent_matrix(), target,
+                profiler=self.profiler,
+                profile_label=f"{self._profile_phase}.bridge.nl_mass.single",
+                distributed_coo_eligible=True,
+            )
+        finally:
+            brick.disable_id_bricks(self.gf_model)
 
     def assemble_nl_mass(self):
         """This function performs the assembly of the bricks dt=True and linear=False and set the PETSc.Mat attribute `nl_mass`"""
