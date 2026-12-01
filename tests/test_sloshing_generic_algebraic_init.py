@@ -13,6 +13,8 @@ from pathlib import Path
 import numpy as np
 
 ROOT=Path(__file__).resolve().parents[1]
+# Use the checked-out SCRIMP source, not the preinstalled numerical image wheel.
+sys.path.insert(0,str(ROOT))
 sys.path.insert(0,str(ROOT/"sandbox"))
 
 from sloshing_tank import sloshing_tank, real_array
