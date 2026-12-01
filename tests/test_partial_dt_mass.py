@@ -67,7 +67,7 @@ class MockMat:
         return self.dense.shape
 
     def setValues(self, row, cols, values):
-        self.dense[int(row), np.asarray(cols, dtype=int)] = values
+        self.dense[int(np.asarray(row).ravel()[0]), np.asarray(cols, dtype=int)] = values
 
     def assemble(self):
         pass
