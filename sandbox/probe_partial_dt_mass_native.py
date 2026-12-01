@@ -1,0 +1,207 @@
+# SCRIMP - Simulation and ContRol of Interactions in Multi-Physics
+#
+# Copyright (C) 2015-2026 ISAE-SUPAERO -- GNU GPLv3
+#
+# See the LICENSE file for license information.
+
+"""Native GetFEM/PETSc regression for h*dt(p), not dt(h*p).
+
+Run this test in the v1.3.0 numerical Docker with THIS BRANCH's SCRIMP
+sources on PYTHONPATH. This test assembles original GetFEM operators and
+the real production PETSc IFunction/IJacobian. No physical TS is run.
+"""
+
+import json
+from pathlib import Path
+import tempfile
+
+import numpy as np
+from mpi4py import MPI
+from petsc4py import PETSc
+import scrimp as S
+
+
+def distributed_vector(template, values):
+    out = template.duplicate()
+    lo, hi = out.getOwnershipRange()
+    out.getArray()[:] = np.asarray(values[lo:hi])
+    return out
+
+
+def build_system(mesh_dir):
+    sys = S.DPHS("real")
+    sys.set_domain(S.Domain(
+        "Rectangle", {"L": 1., "l": .5, "h": .35},
+        mesh_output_dir=mesh_dir,
+    ))
+    h = S.State("h", "height", "scalar-field")
+    p = S.State("p", "momentum", "vector-field")
+    sys.add_state(h)
+    sys.add_state(p)
+    sys.add_costate(S.CoState("e_h", "height effort", h))
+    sys.add_costate(S.CoState("e_p", "velocity effort", p))
+    sys.add_FEM(S.FEM("h", 1, FEM="CG"))
+    sys.add_FEM(S.FEM("p", 1, FEM="CG"))
+    sys.add_brick(S.Brick(
+        "M_h", "h*Test_h", [1], dt=True, position="flow",
+    ))
+    sys.add_brick(S.Brick(
+        "M_p", "h*p.Test_p", [1], dt=True, linear=False,
+        position="flow", dt_variables=("p",),
+    ))
+    sys.set_initial_value("h", "2.")
+    sys.set_initial_value("p", "[1., -0.5]")
+    sys.set_time_scheme(
+        ts_type="cn", t_0=0., t_f=.01, dt=.01, dt_save=.01,
+        init_step=False, ts_adapt_type="none",
+        ksp_type="preonly", pc_type="lu",
+        pc_factor_mat_solver_type="mumps",
+    )
+    sys.set_linear_flags()
+    sys.allocate_memory()
+    sys.disable_all_bricks()
+    sys.gf_model.set_time(0.)
+    sys.gf_model.first_iter()
+    sys.assemble_mass()
+    sys.assemble_nl_mass()
+    sys.assemble_stiffness()
+    sys.assemble_nl_stiffness()
+    sys.assemble_rhs()
+    return sys
+
+
+class AuditTS:
+    def __init__(self):
+        self.ksp = PETSc.KSP().create(comm=PETSc.COMM_WORLD)
+        self.ksp.setType("preonly")
+        self.ksp.getPC().setType("none")
+
+    def getSNES(self):
+        return self
+
+    def getKSP(self):
+        return self.ksp
+
+    def getStepNumber(self):
+        return 0
+
+
+def main():
+    mpi = MPI.COMM_WORLD
+    with tempfile.TemporaryDirectory() as work:
+        # Distinct native mesh paths per MPI invocation; identical path
+        # on every rank in the same MPI collective call.
+        sys = build_system(Path(work) / "mesh")
+        n = int(sys.gf_model.nbdof())
+        h_start, h_count = map(int, sys.gf_model.interval_of_variable("h"))
+        p_start, p_count = map(int, sys.gf_model.interval_of_variable("p"))
+        hidx = slice(h_start, h_start + h_count)
+        pidx = slice(p_start, p_start + p_count)
+        zdata = np.asarray(sys.gf_model.from_variables(), dtype=float).copy()
+        if np.max(abs(zdata[pidx])) < .1:
+            raise RuntimeError("The reference momentum is unexpectedly zero")
+
+        def mat_action(mat, derivative):
+            vec = distributed_vector(sys.rhs, derivative)
+            output = vec.duplicate()
+            mat.mult(vec, output)
+            lo, hi = output.getOwnershipRange()
+            local = (lo, hi, output.getArray().copy())
+            pieces = mpi.allgather(local)
+            result = np.zeros(n, dtype=float)
+            for start, end, values in pieces:
+                result[start:end] = np.asarray(values).real
+            vec.destroy()
+            output.destroy()
+            return result
+
+        hdot = np.zeros(n)
+        hdot[hidx] = .7
+        # This is the decisive physical assertion.
+        wrong_impulse = mat_action(sys.tangent_mass, hdot)
+        max_leak = float(np.max(np.abs(wrong_impulse[pidx])))
+        if max_leak > 1e-10:
+            raise RuntimeError(
+                f"Wrong nonlinear mass: hdot generated p residual {max_leak}"
+            )
+
+        raw = sys.nl_mass.duplicate(copy=True)
+        sys._assemble_single_nl_mass_tangent(sys.bricks["M_p"], raw)
+        raw_leak = float(np.max(np.abs(mat_action(raw, hdot)[pidx])))
+        if raw_leak < 1e-6:
+            raise RuntimeError("Negative control failed: raw D(h*p) missed p*hdot")
+        raw.destroy()
+
+        pdot = np.zeros(n)
+        pdot[pidx] = .4
+        selected_flow = mat_action(sys.tangent_mass, pdot)
+        selected_norm = float(np.linalg.norm(selected_flow[pidx]))
+        if selected_norm < 1e-6:
+            raise RuntimeError("Selected h*pdot contribution vanished")
+
+        # Production IFunction/IJacobian finite-difference test:
+        # F(z +/- eps v, zd +/- eps shift v) vs J(z,zd,shift)v.
+        zd = hdot + pdot
+        v = np.zeros(n)
+        v[hidx] = .031
+        v[pidx] = -.023
+        shift = .6
+        eps = 2.e-6
+        template = sys.rhs
+
+        def residual(x, dx):
+            xvec = distributed_vector(template, x)
+            dvec = distributed_vector(template, dx)
+            fvec = template.duplicate()
+            try:
+                sys.IFunction(None, 0., xvec, dvec, fvec)
+                lo, hi = fvec.getOwnershipRange()
+                result = np.zeros(n)
+                for start, end, local in mpi.allgather(
+                    (lo, hi, fvec.getArray().real.copy())
+                ):
+                    result[start:end] = local
+                return result
+            finally:
+                xvec.destroy()
+                dvec.destroy()
+                fvec.destroy()
+
+        f_plus = residual(zdata + eps*v, zd + eps*shift*v)
+        f_minus = residual(zdata - eps*v, zd - eps*shift*v)
+        finite_diff = (f_plus - f_minus) / (2*eps)
+        xvec = distributed_vector(template, zdata)
+        dvec = distributed_vector(template, zd)
+        vvec = distributed_vector(template, v)
+        J = sys.tangent_mass.duplicate(copy=True)
+        ts = AuditTS()
+        try:
+            sys.IJacobian(ts, 0., xvec, dvec, shift, J, J)
+            Jv = mat_action(J, v)
+        finally:
+            ts.ksp.destroy()
+            xvec.destroy()
+            dvec.destroy()
+            vvec.destroy()
+            J.destroy()
+
+        error = float(
+            np.linalg.norm(Jv-finite_diff) /
+            max(1., np.linalg.norm(finite_diff))
+        )
+        if error > 2e-5:
+            raise RuntimeError(f"Native nonlinear mass IJacobian error {error}")
+        if mpi.rank == 0:
+            print(json.dumps({
+                "status": "PASS_PARTIAL_NONLINEAR_DT_NATIVE",
+                "ranks": mpi.size, "dofs": n,
+                "spurious_p_hdot": max_leak,
+                "negative_control_raw_p_hdot": raw_leak,
+                "selected_p_pdot_norm": selected_norm,
+                "relative_jacobian_fd_error": error,
+                "physical_mass": "h*dt(p)",
+            }, indent=2), flush=True)
+
+
+if __name__ == "__main__":
+    main()
