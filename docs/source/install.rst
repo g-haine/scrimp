@@ -2,29 +2,30 @@ How to install
 ==============
 
 **Docker is the recommended/default installation for SCRIMP v1.3.0.**
-The future public distribution will provide a precompiled Linux image
-containing Python, GetFEM 5.5, PETSc/SLEPc (complex), MUMPS, OpenMPI and
-SCRIMP itself. User simulations and their outputs live in an
-**independent, host-owned project**, not inside the image or a SCRIMP
-source checkout. A source checkout is **not** needed by a released-image
-user.
+The published Linux image
+``ghcr.io/g-haine/scrimp:1.3.0`` contains Python, GetFEM 5.5,
+PETSc/SLEPc (complex), MUMPS, OpenMPI and SCRIMP itself. User
+simulations and their outputs live in an **independent,
+host-owned project**, not inside the image or a SCRIMP source
+checkout. A source checkout is **not** needed by a released-image user.
 
 .. important::
 
-   **Pre-release status, 27 November 2026:** the candidate
-   ``ghcr.io/g-haine/scrimp:1.3.0-dist-rc3`` has been published
-   on GHCR and **successfully pulled by immutable digest** on a fresh
-   Ubuntu 24.04/AMD64 GitHub-hosted runner. Its standalone user ZIP,
-   genuine oscillator/host CSV, MPI startup and original Heat--Wave
-   MPI1/MPI2 Hamiltonian parity gates passed. The source revision is
-   ``58dbe187de308979938153f9adfcf94dac4df85a``, and the OCI index
-   digest is ``sha256:0cbbce6ad42b23552aff9d12555342f3864b50522054fe039c161a7145b2732a``.
-   The package may still be private. The **stable**
-   ``ghcr.io/g-haine/scrimp:1.3.0`` tag and official project ZIP
-   have **not** been published; the commands below are for the
-   future stable release.
+   **Release status, 1 December 2026:** v1.3.0 is a published
+   release, with stable ``ghcr.io/g-haine/scrimp:1.3.0`` image
+   and standalone project ZIP. The earlier ``1.3.0-dist-rc3``
+   candidate was a historical qualification artifact, not the
+   current recommended user image.
 
-Default: precompiled Docker and standalone project (after release)
+   **Important model correction being prepared for v1.3.1:**
+   nonlinear ``dt=True`` forms differentiate the complete weak
+   primitive in v1.3.0. In particular ``h*p.Test_p`` means
+   :math:`\partial_t(hp)`, not automatically
+   :math:`h\partial_t p`. The upcoming explicit
+   ``dt_variables=("p",)`` option implements the latter.
+   See :doc:`nonlinear_mass`. This patch is **not yet released**.
+
+Default: published precompiled Docker and standalone project
 ------------------------------------------------------------------
 
 1. Install Docker (on Windows, Docker Desktop with WSL2; on macOS,
@@ -71,10 +72,12 @@ Default: precompiled Docker and standalone project (after release)
 
 The complete standalone workspace, release ZIP generation, explicit
 image tags and F5 debugging are documented in :doc:`vscode`.
-The distribution qualification contract (including exact Git revision,
-separate candidate tag, image metadata, host CSV and MPI check) is in
-``docs/V130_DOCKER_FIRST_RELEASE_GATE.md``. Until that gate and a
-fresh-machine installation pass, **do not publish the final tag**.
+The v1.3.0 distribution qualification contract (exact source revision,
+candidate image and host-persistent test artifacts) is in
+``docs/V130_DOCKER_FIRST_RELEASE_GATE.md``. For the proposed
+v1.3.1 hotfix, the **new** acceptance requirements are in
+``docs/V131_NONLINEAR_DT_RELEASE_GATE.md``; no v1.3.1
+tag or stable Docker image is published yet.
 
 Alternative: native Conda installation
 --------------------------------------
