@@ -130,7 +130,7 @@ RUN python -m pip install --no-deps --no-build-isolation -e . \
 # revision must not force an expensive native rebuild.
 ARG SCRIMP_REVISION=unknown
 LABEL org.opencontainers.image.source="https://github.com/g-haine/scrimp" \
-      org.opencontainers.image.title="SCRIMP v1.3.0 candidate (unqualified)" \
+      org.opencontainers.image.title="SCRIMP v1.3.1 release candidate (unqualified)" \
       org.opencontainers.image.revision="${SCRIMP_REVISION}"
 
 CMD ["/bin/bash"]
