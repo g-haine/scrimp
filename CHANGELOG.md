@@ -3,7 +3,46 @@
 Changes to SCRIMP are recorded here. See also the
 [GitHub releases](https://github.com/g-haine/scrimp/releases).
 
-## 1.3.0 — in development (not released)
+## 1.3.1 — proposed corrective release (not tagged/published)
+
+### Nonlinear partial-time mass semantics (issue #34, draft PR #33)
+
+- **Physics correctness:** a nonlinear `dt=True` weak brick
+  `h*p.Test_p` in 1.3.0 uses the full GetFEM primitive tangent
+  `dt(h*p)=h*dt(p)+p*dt(h)`. For the Saint-Venant momentum equation
+  containing `h*dt(p)`, the additional term was incorrect.
+  The earlier v1.3.0 state-dependent mass Jacobian correction (#27)
+  repaired Newton consistency of the old residual, **not** this
+  independent physical semantics error.
+- **New explicit, backward-compatible option:**
+  `Brick(..., dt=True, linear=False, position="flow",
+  dt_variables=("p",))`. The chosen states contribute time
+  derivatives; all physical coefficient states still contribute
+  their correct Jacobian variation. Omission retains old behavior.
+  **Existing nonlinear models needing partial derivatives must
+  declare their temporal variables explicitly**.
+- Native genuine GetFEM/PETSc acceptance PASS: minimal 78-DOF
+  MPI1/MPI2 test with real negative control and full Jacobian FD
+  error <1e-11; full 1,246-DOF canonical inviscid Saint-Venant
+  Jacobian FD error ~1.1e-8 (MPI1/2), three-step physical BDF2
+  and MPI parity <1e-15, three-level temporal audit (apparent
+  FE coefficient order 1.94).
+- Separate viscous rotating 2D boundary-controlled Saint-Venant
+  research experiment (`T=12`, curved disk `h=.25`, CN
+  `dt=.01`) reports **~546x smaller** maximal energy residual
+  in open loop and **~1,310x smaller** in closed loop compared
+  with the old mass operator, with all other physical
+  parameters matched. A finer time step `dt=.005` yields
+  further improvements. **No exact power-balance or
+  asymptotic stabilisation claim is made**.
+- **Release-blocking:** separate spatial experiment `h=.25→.20`,
+  remaining CI regressions, docs/wheel/version audit and fresh
+  Docker image qualification are pending. Keep the 1.3.0
+  release immutable and avoid advertising 1.3.1 before publication.
+  See `docs/V131_NONLINEAR_DT_RELEASE_GATE.md` and
+  `docs/V131_RELEASE_NOTES_DRAFT.md`.
+
+## 1.3.0 — released 27 November 2026
 
 ### Saint-Venant 2D — lancer l'exemple génère directement tous ses visuels (25 novembre 2026)
 
