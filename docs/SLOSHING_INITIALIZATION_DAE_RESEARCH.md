@@ -2,18 +2,18 @@
 
 ## État des lieux
 
-Le mode historique \`pseudo\` (par défaut) effectue un pas fictif de durée
+Le mode historique `pseudo` (par défaut) effectue un pas fictif de durée
 \(\delta t_{\mathrm{init}}=\Delta t^2\) qui déplace légèrement l'état initial.
 
-Dans les archives à h=0,1, \`v(0)/dt²\` converge vers
+Dans les archives à h=0,1, `v(0)/dt²` converge vers
 \(-1,50824\times10^{-4}\), valeur retrouvée par le système discret
 d'accélération compatible avec les deux parois.
 
-L'initialiseur générique SCRIMP \`nonlinear_affine\` ne traite pas
+L'initialiseur générique SCRIMP `nonlinear_affine` ne traite pas
 les réactions de bord d'indice supérieur, qui imposent la dérivation
 des contraintes de vitesse relative.
 
-## Pilote \`algebraic_rest\` (opt-in)
+## Pilote `algebraic_rest` (opt-in)
 
 **Restriction explicite :** \(q_0=\alpha_{2,0}=0,\ P_0=D_0=0,\ 
 F_{\mathrm{ext}}(0)=0\), parois imperméables, \(CG_2/CG_1\).
@@ -40,21 +40,24 @@ C_{R,:}=m^\top/M_t+\phi(L)^\top/\rho.
 Les deux dernières lignes imposent les contraintes de vitesse
 relative *différentiées* en tenant compte de la dépendance de \(v\).
 
-Le calcul doit encore être qualifié par l'IFunction native
-GetFEM/PETSc et par la comparaison des trajectoires.
+Le test natif sur l'état initial (h = 0,25 ; T = 0,02) valide l'IFunction
+GetFEM/PETSc : norme du résidu complet 1,08e-14, KKT 8,99e-17,
+contraintes de dérivées aux parois 5,25e-17 et aucun pas rejeté.
+Cette qualification locale ne constitue pas encore une validation de
+la convergence énergétique à T = 1 s.
 
 ## Test de qualification et comparaison
 
-\`\`\`bash
+```bash
 python tests/test_sloshing_algebraic_rest_init.py
 python sandbox/sloshing_tank.py \
   --walls closed --initialization algebraic_rest --mode solve \
   --scheme cn --mesh-size 0.1 --time-step 0.0005 \
   --save-step 0.0005 --final-time 1 \
   --output-dir outputs/sloshing_tank/closed_1s_algebraic_rest
-\`\`\`
+```
 
-Comparer à \`closed_1s_dt0005\` (mode \`pseudo\` par défaut).
+Comparer à `closed_1s_dt0005` (mode `pseudo` par défaut).
 Le moteur SCRIMP et les intégrateurs CN/BDF restent inchangés.
 
 **Ne pas conclure automatiquement que l'initialisation explique
