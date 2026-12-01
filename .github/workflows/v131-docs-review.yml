@@ -1,0 +1,43 @@
+name: SCRIMP v1.3.1 documentation review (pre-release)
+
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  sphinx-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install SCRIMP and Sphinx documentation dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+          python -m pip install 'sphinx>=7,<9' 'sphinx-rtd-theme>=2,<4'
+      - name: Strict Sphinx HTML and LaTeX source builds
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m sphinx -n -W --keep-going -b html docs/source /tmp/scrimp-v131-html
+          python -m sphinx -n -W --keep-going -b latex docs/source /tmp/scrimp-v131-latex
+          test -s /tmp/scrimp-v131-html/nonlinear_mass.html
+          test -s /tmp/scrimp-v131-latex/scrimp.tex
+      - name: Upload compiled source documentation for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v131-sphinx-html-latex-source
+          path: |
+            /tmp/scrimp-v131-html/
+            /tmp/scrimp-v131-latex/
+          if-no-files-found: warn
+          retention-days: 7
