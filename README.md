@@ -8,25 +8,22 @@ The main objective of a **structure-preserving discretization** in the port-Hami
 
 **See the website for more information and documentation: https://g-haine.github.io/scrimp/**
 
-## Important v1.3.1 patch preparation: nonlinear time-dependent mass
+## Important: preparation of v1.3.1 nonlinear time-mass correction
 
-**SCRIMP v1.3.0 is released**, including the stable numerical image
-`ghcr.io/g-haine/scrimp:1.3.0`. A correctness hotfix **v1.3.1 is
-currently being prepared**, not yet tagged or published. A nonlinear
-`dt=True` weak brick `h*p.Test_p` in v1.3.0 differentiates
-the **product** `h*p`; it does not automatically implement the
-physical term `h*dt(p)`.
+**SCRIMP v1.3.0 is published. v1.3.1 is NOT released yet.**
+In v1.3.0, a nonlinear `dt=True` weak brick `h*p.Test_p`
+assembles the full product derivative `dt(h*p)`, including the
+physically spurious `p*dt(h)` contribution if the equation instead
+requires `h*dt(p)`. The proposed backward-compatible v1.3.1 patch
+adds the explicit selector `dt_variables=("p",)`; **existing
+unannotated nonlinear bricks keep their previous meaning**.
+Affected user models must explicitly opt in.
 
-The proposed opt-in fix is `dt_variables=("p",)`, requiring an explicit
-change in the affected user's nonlinear weak brick. Without that
-argument, the old semantics remain for backward compatibility.
-See [nonlinear mass and selected derivatives](
-docs/source/nonlinear_mass.rst), [issue #34](
-https://github.com/g-haine/scrimp/issues/34),
-[draft PR #33](https://github.com/g-haine/scrimp/pull/33) and
-[the v1.3.1 release acceptance gate](
-docs/V131_NONLINEAR_DT_RELEASE_GATE.md).
-**Do not mistake the experimental branch for a published v1.3.1 image.**
+See the [mathematical and migration guide](docs/source/nonlinear_mass.rst),
+[issue #34](https://github.com/g-haine/scrimp/issues/34),
+[draft PR #33](https://github.com/g-haine/scrimp/pull/33),
+and the [v1.3.1 acceptance plan](docs/V131_NONLINEAR_DT_RELEASE_GATE.md).
+The released v1.3.0 Git tag, Docker image and project ZIP are unchanged.
 
 ## Important: GWFL matrices are not NumPy matrices
 
@@ -47,18 +44,25 @@ GetFEM 5.5, complex PETSc/SLEPc, MUMPS and MPI stack. User simulations and
 outputs remain in a **separate local project**, never in the image or the
 SCRIMP Git repository.
 
-**Release status (since 27 November 2026):** the stable
-`ghcr.io/g-haine/scrimp:1.3.0` image and the matching GitHub Release
-are published. The earlier `1.3.0-dist-rc3` prerelease image was an
-immutable qualification candidate, **not** the recommended user tag.
-See the [v1.3.0 release](https://github.com/g-haine/scrimp/releases/tag/v1.3.0)
-and the [v1.3.1 hotfix preparation](docs/V131_NONLINEAR_DT_RELEASE_GATE.md).
+**SCRIMP v1.3.0 (27 November 2026):** the stable
+[Git tag](https://github.com/g-haine/scrimp/tree/v1.3.0) and **public
+Linux/AMD64 Docker image** `ghcr.io/g-haine/scrimp:1.3.0`
+are available. The stable image is the **unchanged** qualified
+`dist-rc4` index (digest
+`sha256:737f58f12475723c0924f25528a0794a767fe6051dbecbd80a194d3b15eb3f01`),
+built from revision `17ae5a1ce063ff5481812dc73f3d3fc88c153c70`.
+A fresh Ubuntu 24.04/AMD64 runner passed the independent project ZIP,
+real oscillator/host CSV, MPI startup and native Heat--Wave MPI1/MPI2
+Hamiltonian parity
+([qualification evidence](https://github.com/g-haine/scrimp/actions/runs/46030753404)).
+The official user ZIP is a separate asset of the
+[v1.3.0 GitHub Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.0).
 
-**For the published v1.3.0 release:**
+**Recommended installation:**
 
 1. Install Docker, plus VS Code and its **Dev Containers** extension if desired.
-2. Download the **scrimp-project-template.zip** asset from the matching GitHub
-   Release and extract it in your own simulations directory. The released ZIP
+2. Download the **scrimp-project-template.zip** asset from the
+   [v1.3.0 GitHub Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.0) and extract it in your own simulations directory. The released ZIP
    will refer to the verified Docker image explicitly.
 3. Pull the image and open the extracted project in VS Code:
 
@@ -101,13 +105,12 @@ users with a working existing native environment; it is not the v1.3.0 default.
 The historical `scrimp.yml` remains separate from the GetFEM 5.5/NumPy 2
 Docker candidate; this change does not silently upgrade host dependencies.
 
-## v1.3.0 conforming interfaces and MPI ParaView
+## v1.3.0: conforming interfaces and MPI ParaView
 
-Since v1.3.0, SCRIMP automatically resolves conforming internal
-interfaces and, for MPI with complete identical mesh/FE-state replicas,
-uses **rank 0 as the single writer** of shared ParaView `.pvd`/`.vtu`
-outputs. Both implementations are part of the default code paths,
-not opt-in pilots.
+In **v1.3.0**, SCRIMP automatically detects conforming internal
+interfaces and, in MPI runs with complete identical mesh/FE-state
+replicas, uses **rank 0 as the single writer** of shared ParaView
+`.pvd`/`.vtu` files. Both behaviors are enabled by default.
 
 An ambiguous/nonconforming interface or a ParaView model with
 incomplete or inconsistent per-rank states **fails explicitly**,
@@ -137,8 +140,8 @@ feature flags, at commit `241f58fb` in the pinned v1.3.0 RC3 image:
 energy/port-power balances and complete shared ParaView output.
 The reproducible check is `scripts/run-v130-production-defaults.sh`;
 evidence is `v130-auto-interface-MPI-CN-241f58fb-YEJXJhSK.zip`.
-This proves only the documented Heat-Wave test scope. The historical
-RC3 result preceded the subsequent published v1.3.0 release.
+This proves the documented Heat-Wave test scope only, not all
+geometries or MPI configurations.
 
 ## v1.3.0 examples, energy/power and output files
 
@@ -185,16 +188,18 @@ a maintained local reproducer is
 ## v1.3.0: start your own SCRIMP project in VS Code
 
 The v1.3.0 user workflow separates **installation** from
-**simulations**. Choose a precompiled Docker image,
+**simulations**. The goal is to choose a precompiled Docker image,
 compile Docker locally, or use native Conda — and then work in the
 **same independent VS Code project**. Your scripts, geometries and
 results stay on your computer; they are never baked into Docker.
 
 A reusable starter lives in [project-template](project-template/).
-During development, create a project from a temporary SCRIMP checkout:
+The official release ZIP already selects the stable image. To create
+an independent project from a source checkout, select it explicitly:
 
 ```bash
-python3 scripts/create-scrimp-project.py "$HOME/MySCRIMPProject"
+python3 scripts/create-scrimp-project.py "$HOME/MySCRIMPProject" \
+    --image ghcr.io/g-haine/scrimp:1.3.0
 ```
 
 Open that new directory with VS Code and use **Dev Containers:
@@ -205,33 +210,34 @@ mass–spring–damper simulation that saves
 native interpreter instead of reopening in a container.
 
 See the [complete first-project / Dev Containers tutorial](docs/source/vscode.rst).
-The published `ghcr.io/g-haine/scrimp:1.3.0` image is the stable
-Docker baseline. Use the matching released project ZIP for a source-
-independent workspace. The proposed v1.3.1 patch is not published.
+The public precompiled image is qualified on Linux/AMD64. Users of
+the official release ZIP need **no SCRIMP source checkout**.
+Older source-tree templates may still default to local development
+images; the official ZIP pins the stable GHCR tag.
 
-## GetFEM 5.5 / NumPy 2 native MPI build history (v1.3.0)
+## GetFEM 5.5 / NumPy 2 native MPI environment (v1.3.0)
 
 For a from-source **parallel GetFEM 5.5** build (Conda or Docker),
 MPI dependency checks, actual wave scaling experiments and
 an opt-in GHCR image publication workflow, see
 [installation and MPI build instructions](docs/source/install.rst).
 
-The historical `scrimp-mpi:v1.3.0-rc3` candidate passed its
-specified native GetFEM/PETSc tests on Ubuntu; that candidate was
-not the stable distribution. The stable 1.3.0 image is published.
-The `scrimp.yml` native environment remains an optional alternative;
-Windows/macOS numerical parity is not implied.
+The released image contains SCRIMP's five maintained GetFEM 5.5
+patches, complex PETSc/SLEPc and distributed MUMPS. Its independent
+fresh-host Ubuntu/AMD64 acceptance is **not** a validation of
+Windows/macOS, ARM64 or native Conda. The historical `scrimp.yml`
+remains unchanged.
 
-## v1.3.0 development — PETSc/MUMPS performance
+## v1.3.0 PETSc/MUMPS performance
 
-The development branch introduces an exact `on_change` MUMPS reuse policy
+SCRIMP v1.3.0 uses an exact `on_change` MUMPS reuse policy
 by default: the symbolic factor is retained while the sparse graph stays
 unchanged, and the numerical factor is retained only when the actual PETSc
 coefficients have not changed. On MPI runs, MUMPS parallel symbolic
 analysis is enabled by default, subject to explicit solver options.
 
-The v1.3.0 code is **released**. The historical qualification
-compares the original v1.2.0 wave example in serial with v1.3.0 in serial
+The v1.3.0 qualification compares the
+original v1.2.0 wave example in serial with the current code in serial
 and on 2/4/6 ranks, including actual full vectors and per-stage timings:
 
 ```bash
