@@ -73,7 +73,8 @@ mean-level regulation rather than demonstrated mass-independent damping.
 ## 3. Source/CI readiness before integration
 
 - [x] #33 implementation and explicit `dt_variables` validation.
-- [x] Basic five-test source guard and full native residual/Jacobian gates.
+- [x] Six source regressions (including independent mixed-selector toy model) and full native residual/Jacobian gates.
+- [x] **Two simultaneous nonlinear mass bricks with different dt projectors**, actual GetFEM/PETSc MPI1/MPI2: corrected p*hdot residual zero; Jacobian FD rel. 2.71e-11/3.10e-11 ([native CI](https://github.com/g-haine/scrimp/actions/runs/46642151673)).
 - [x] Canonical SWE short physical MPI parity and temporal refinement.
 - [ ] Review partial-mass PETSc COO/CSR distributed assembly,
   graph reuse and workspace reset; no unbounded memory growth.
