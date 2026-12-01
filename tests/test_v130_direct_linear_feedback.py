@@ -125,6 +125,13 @@ class Recorder:
         self.domain=type("Domain",(),{"_int_method":["mock-mim"]})()
         self.linear_mass=True
         self.linear_stiffness=True
+        # The real DPHS initializes this in its constructor; this
+        # narrowly-scoped source-extracted mock bypasses __init__.
+        self._internal_interface_compiler=None
+
+    def _compile_internal_interfaces_if_needed(self):
+        # No conforming internal interfaces are present in this mock.
+        return None
 
 
 class DirectLinearControlTests(unittest.TestCase):
