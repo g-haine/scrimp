@@ -49,6 +49,31 @@ def main():
             "Predicted Y and tank acceleration:",report["wall_reactions"],
             report["tank_acceleration"], flush=True,
         )
+        mass_action=tank.tangent_mass.createVecLeft()
+        zero_residual=residual.duplicate()
+        try:
+            tank.tangent_mass.mult(zd,mass_action)
+            zero_rates=zd.duplicate()
+            try:
+                zero_rates.set(0.)
+                tank.IFunction(None,float(tank.solution["t"][0]),z,zero_rates,zero_residual)
+            finally:
+                zero_rates.destroy()
+            for name in ("alpha_h","alpha_2","e_u","v","Y_L","Y_R"):
+                idx,nloc=model.interval_of_variable(name)
+                rows=np.arange(idx,idx+nloc,dtype=PETSc.IntType)
+                print(
+                    "INITIAL DIAG",name,
+                    "z0 norm",np.linalg.norm(z.getValues(rows)),
+                    "zd norm",np.linalg.norm(zd.getValues(rows)),
+                    "mass action norm",np.linalg.norm(mass_action.getValues(rows)),
+                    "Fzero norm",np.linalg.norm(zero_residual.getValues(rows)),
+                    "Fwith norm",np.linalg.norm(residual.getValues(rows)),
+                    flush=True,
+                )
+        finally:
+            mass_action.destroy()
+            zero_residual.destroy()
         for name in (
             "alpha_h","alpha_2","P","D","e_h","e_u","e_P",
             "e_D","v","U_L","Y_L","U_R","Y_R",
