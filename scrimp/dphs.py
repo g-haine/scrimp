@@ -1806,25 +1806,55 @@ class DPHS:
             # accidentally change that read-only matrix via zeroEntries.
             return
 
-        for _, brick in self.bricks.items():
-            # Enable the bricks that are dynamical and non-linear
-            if brick.get_dt() and not brick.get_linear():
-                brick.enable_id_bricks(self.gf_model)
-
-        _mpi_trace("nl_mass: before GetFEM build_matrix")
-        with self.profiler.measure(f"{self._profile_phase}.getfem.nl_mass"):
-            self.gf_model.assembly(option="build_matrix")
-        _mpi_trace("nl_mass: before GetFEM -> PETSc conversion")
-        with self.profiler.measure(f"{self._profile_phase}.bridge.nl_mass"):
-            convert_gmm_to_petsc(
-                self.gf_model.tangent_matrix(),
-                self.nl_mass,
-                profiler=self.profiler,
-                profile_label=f"{self._profile_phase}.bridge.nl_mass",
-                distributed_coo_eligible=True,
-            )
-        _mpi_trace("nl_mass: PETSc matrix assembled")
-        _mpi_trace("nl_mass: before PETSc copy/AXPY")
+        selective = self._selective_dt_mass_bricks()
+        if selective:
+            # GetFEM differentiates Q(z) with respect to ALL variables.
+            # The physical nonlinear mass is the sum of DQ_b(z) P_b.
+            # Each brick can specify a different variable selector P_b.
+            scratch = getattr(self, "_partial_mass_tangent_workspace", None)
+            if scratch is None:
+                scratch = self.nl_mass.duplicate(copy=True)
+                self._partial_mass_tangent_workspace = scratch
+            structure = PETSc.Mat.Structure.DIFFERENT_NONZERO_PATTERN
+            self.nl_mass.zeroEntries()
+            try:
+                for brick in selective:
+                    self._assemble_single_nl_mass_tangent(brick, scratch)
+                    names = brick.get_dt_variables()
+                    if names is not None:
+                        if any(name not in self.states for name in names):
+                            raise ValueError(
+                                f"dt_variables must name dynamic states: {names}"
+                            )
+                        mask = time_column_mask(
+                            self.gf_model, names, self.gf_model.nbdof()
+                        )
+                        retain_time_columns(scratch, mask)
+                    self.nl_mass.axpy(1., scratch, structure=structure)
+                self.nl_mass.assemble()
+            finally:
+                self.disable_all_bricks()
+        else:
+            # Preserve the v1.3.0 unannotated primitive semantics.
+            for _, brick in self.bricks.items():
+                # Enable the bricks that are dynamical and non-linear
+                if brick.get_dt() and not brick.get_linear():
+                    brick.enable_id_bricks(self.gf_model)
+    
+            _mpi_trace("nl_mass: before GetFEM build_matrix")
+            with self.profiler.measure(f"{self._profile_phase}.getfem.nl_mass"):
+                self.gf_model.assembly(option="build_matrix")
+            _mpi_trace("nl_mass: before GetFEM -> PETSc conversion")
+            with self.profiler.measure(f"{self._profile_phase}.bridge.nl_mass"):
+                convert_gmm_to_petsc(
+                    self.gf_model.tangent_matrix(),
+                    self.nl_mass,
+                    profiler=self.profiler,
+                    profile_label=f"{self._profile_phase}.bridge.nl_mass",
+                    distributed_coo_eligible=True,
+                )
+            _mpi_trace("nl_mass: PETSc matrix assembled")
+            _mpi_trace("nl_mass: before PETSc copy/AXPY")
         # Keep the allocated PETSc Mat alive throughout TS/Newton iterations.
         # Reassigning self.tangent_mass = self.mass.copy() at every residual
         # evaluation creates many temporary MPIAIJ matrices. In a 2-rank
