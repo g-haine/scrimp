@@ -44,38 +44,70 @@ The nonlinear mass and global algebraic tank velocity require
 `init_step_ts_type="pseudo"`: the default linear-only algebraic
 initialization is not appropriate for this coupled model.
 
-## Reproduce the current short research simulation
+## Local-first workflow: one SCRIMP folder, one compiled image
 
-Select the numerical image separately from this branch. The current
-accepted dependency is **1.3.1**; update `SCRIMP_IMAGE` (and the same
-centralized variable in the research CI workflow) when another SCRIMP
-release has been independently qualified:
+Use the **same local Git checkout**, e.g. `~/Simulations/scrimp`,
+for every sandbox experiment. The branch `research/sloshing-tank`
+is separate from `master`, but requires no additional Git worktree,
+simulation project, cloned repository or VS Code Dev Container.
 
 ```bash
 cd ~/Simulations/scrimp
 git fetch origin --prune
-git switch --track origin/research/sloshing-tank
-export SCRIMP_IMAGE=ghcr.io/g-haine/scrimp:1.3.1
-mkdir -p outputs/sloshing_tank
-
-docker run --rm --user "$(id -u):$(id -g)" \
-  -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache -e MPLBACKEND=Agg \
-  -e OMP_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 \
-  -v "$PWD:/work:rw" -w /work \
-  "$SCRIMP_IMAGE" \
-  python sandbox/sloshing_tank.py \
-    --mode both --mesh-size 0.25 \
-    --time-step 0.01 --final-time 0.02 \
-    --save-step 0.01 --fps 8 --seconds 6 \
-    --output-dir outputs/sloshing_tank
+git switch research/sloshing-tank  # Or: git switch --track origin/research/sloshing-tank
 ```
 
-Outputs on the host: `sloshing_tank.npz` (real saved GetFEM
-fields), `sloshing_tank.balance.csv`, `sloshing_tank.metrics.json`,
-`sloshing_tank_hamiltonian.png` and `sloshing_tank.gif`.
+Git may refuse to switch branches when the requested branch is already
+checked out in **another worktree**. Inspect `git worktree list`
+first; never force-remove or manually delete a worktree containing
+uncommitted source or ignored scientific outputs.
 
-Regenerate a new GIF without the PDE solver (requires only NumPy,
-Matplotlib and Pillow, not SCRIMP, GetFEM or ffmpeg):
+Compile the numerical image locally from this checkout:
+
+```bash
+# Explicitly uses YOUR Git working tree; does not pull the SCRIMP GHCR image.
+# First build compiles patched GetFEM and PETSc Python bindings.
+# Native PETSc/SLEPc/MUMPS packages are installed by micromamba.
+# A rebuilt image reuses BuildKit native compilation caches.
+bash scripts/build-scrimp-local.sh
+```
+
+The stable local image name is `scrimp-mpi:research`, independent
+of SCRIMP's version. `SCRIMP_LOCAL_IMAGE` changes the tag if needed.
+The build script stages a **small tracked-source-only directory**
+outside your repository; this protects large untracked simulation
+outputs against accidental Docker context transfer. It never uses the
+live repository as `docker build ... .`, never pushes to GHCR, and
+never removes images or BuildKit caches.
+
+Run one numerical pilot from your single repository:
+
+```bash
+bash scripts/run-scrimp-local.sh sandbox/sloshing_tank.py \
+  --mode both --mesh-size 0.25 \
+  --time-step 0.01 --final-time 0.02 \
+  --save-step 0.01 --fps 8 --seconds 6 \
+  --output-dir outputs/sloshing_tank
+```
+
+**Other simulations use the identical runner:**
+
+```bash
+bash scripts/run-scrimp-local.sh sandbox/other_simulation.py
+```
+
+For MPI2 set `SCRIMP_MPI_RANKS=2` on the same invocation; use
+`SCRIMP_MPI_OVERSUBSCRIBE=1` for functional oversubscription tests.
+`SCRIMP_DOCKER_NO_SUDO=0` is available only if your local Docker
+daemon requires `sudo`. All runtime outputs remain on the host.
+
+`outputs/sloshing_tank/` contains the real saved GetFEM fields
+(`sloshing_tank.npz`), balance CSV, metrics JSON,
+Hamiltonian PNG and `sloshing_tank.gif`. The top-level `outputs/`
+directory is already ignored by Git.
+
+To render a new GIF **without repeating the numerical computation**,
+you need only NumPy, Matplotlib and Pillow locally:
 
 ```bash
 python sandbox/sloshing_tank.py --mode render \
@@ -85,6 +117,29 @@ python sandbox/sloshing_tank.py --mode render \
 
 The solver-independent GIF/CSV/NPZ round-trip self-test is
 `python sandbox/sloshing_tank.py --self-test`.
+
+The GitHub Actions workflow uses a **separate, explicit**
+`SCRIMP_IMAGE` variable (currently the accepted published 1.3.1
+reference) so its tests are reproducible without depending on your
+workstation. Local development defaults instead to the image you
+compiled yourself.
+
+### Inspect Docker clutter before deleting anything
+
+```bash
+docker image ls --format '{{.Repository}}:{{.Tag}}  {{.ID}}  {{.Size}}' \
+  | grep -E '^(scrimp-mpi|ghcr.io/g-haine/scrimp):' || true
+docker ps -a --format '{{.Image}}  {{.Names}}  {{.Status}}'
+docker system df
+docker builder du
+```
+
+After `scrimp-mpi:research` has passed the pilot, remove **only**
+explicitly selected old SCRIMP tags with `docker image rm TAG`.
+Do **not** indiscriminately run `docker system prune -a`,
+`docker builder prune -a`, or `docker volume prune`: those
+can destroy useful native compilation caches, unrelated images,
+volumes or research results.
 
 ## Current scientific qualification and limits
 
