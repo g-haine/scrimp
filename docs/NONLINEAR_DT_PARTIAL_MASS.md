@@ -79,7 +79,15 @@ python -m py_compile scrimp/brick.py scrimp/utils/partial_mass.py \
 ```
 
 From this branch's source checkout, using the official v1.3.0 image
-only for the *numerical dependencies*:
+only for the *numerical dependencies*. The recommended one-command
+runner preserves MPI1/MPI2 logs in a unique, host-owned output directory:
+
+```bash
+bash scripts/run-partial-dt-mass-native.sh
+```
+
+The equivalent individual commands are:
+
 
 ```bash
 docker run --rm --user "$(id -u):$(id -g)" \
