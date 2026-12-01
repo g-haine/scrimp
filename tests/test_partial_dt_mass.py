@@ -104,9 +104,9 @@ class PartialMassTests(unittest.TestCase):
         mask = partial.time_column_mask(MockModel(), ("p",), 2)
         partial.retain_time_columns(mat, mask)
         np.testing.assert_array_equal(mat.dense, [[0., h]])
-        self.assertEqual(float(mat.dense @ np.array([4., 0.])), 0.)
-        self.assertEqual(float(mat.dense @ np.array([0., 5.])), 10.)
-        self.assertEqual(float(raw @ np.array([4., 0.])), 12.)
+        self.assertEqual((mat.dense @ np.array([4., 0.])).item(), 0.)
+        self.assertEqual((mat.dense @ np.array([0., 5.])).item(), 10.)
+        self.assertEqual((raw @ np.array([4., 0.])).item(), 12.)
 
     def test_hessian_uses_full_columns_but_masked_direction(self):
         # M(h,p)*zd=h*pdot. Therefore d_z(M*zd)=[pdot, 0],
