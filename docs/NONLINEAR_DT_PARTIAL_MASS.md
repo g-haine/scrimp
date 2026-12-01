@@ -1,6 +1,6 @@
 # Selective nonlinear time derivatives (post-v1.3.0 experimental branch)
 
-**Status:** native GetFEM/PETSc **minimal and full weak-form MPI1/MPI2 Jacobian regression PASS** (2026-12-01); **genuine time integration / energy and mass review pending**.
+**Status:** native GetFEM/PETSc **minimal and full weak-form Jacobian PASS (MPI1/2), true physical BDF2 3-step PASS (MPI1/2), and three-level BDF2 temporal-refinement audit PASS (MPI1)** on 2026-12-01. Viscous rotating controlled SWE/LHMNC physics and energy balance remain **unqualified**.
 This feature is on `fix/nonlinear-dt-partial-mass`, based on the
 immutable v1.3.0 release. It is not part of the published 1.3.0 image.
 
@@ -112,11 +112,12 @@ Both runs must check:
   including simultaneous variations in `h,p,hdot,pdot`;
 - MPI1/MPI2 parity and no deadlocks.
 
-After this bounded test succeeds, repeat the independently qualified
-#27 full original shallow-water Jacobian regression with the new
-physics, and add short physical trajectory, mass, power, positivity
-and temporal refinement checks. Neither these regressions nor the
-long LHMNC 2027 calculations have been run in the current environment.
+These native gates have now passed for the **inviscid canonical** model:
+full nonlinear Jacobian, three-step physical BDF2 MPI1/2, and a
+three-resolution BDF2 fixed-final-time temporal audit. This does not
+establish the rotating/viscous controlled 2-D model's discrete power
+balance. LHMNC 2027 scenarios must still be rerun with the corrected
+momentum dt brick, followed by temporal and spatial refinement.
 
 **Do not merge into master, issue a new release, or reuse existing
 LHMNC plots as evidence of the corrected equations before native
@@ -146,9 +147,49 @@ contain this new API.
 - These prove **selected differential-variable semantics and native
   consistency of the assembled residual/Jacobian**, not exact
   conservation, convergence order, or physical long-time behavior.
-  The live follow-up is the three-step BDF2 genuine physical
-  integration with preserved FE trajectories in
-  `scripts/run-partial-dt-shallow-physical.sh`.
+  The follow-up true BDF2 physical trajectories and three-grid temporal
+  audit have also passed, as detailed below.
+
+
+### True physical-time acceptance, MPI1/MPI2
+
+The complete canonical inviscid model genuinely solves three BDF2 steps
+at dt=1e-4 to t_f=3e-4, preserving initial FE data and with no rejected
+steps or nonlinear solver failures. Relative mass drift: 2.66e-15
+(MPI1), 7.11e-16 (MPI2); relative Hamiltonian decrease: 1.48445e-7.
+The full FE trajectory MPI1/MPI2 relative discrepancy is 5.09e-16;
+the final FE evolution norm is 320.13 (non-stationary). Zero boundary
+power; no exact BDF2 energy conservation claim.
+https://github.com/g-haine/scrimp/actions/runs/46630126294
+
+### True BDF2 three-grid temporal audit at fixed physical t_f
+
+`scripts/run-partial-dt-shallow-refinement.sh` actually integrates the
+corrected inviscid problem with each BDF2 dt (and full FE archival).
+
+| BDF2 dt | Steps | (H(tf)-H(0))/H(0) | Max relative mass drift |
+| ---: | ---: | ---: | ---: |
+| 1e-4 | 3 | -1.4844470648e-7 | 2.6646339852e-15 |
+| 5e-5 | 6 | -3.8518684116e-8 | 2.3093494539e-15 |
+| 2.5e-5 | 12 | -9.6425381077e-9 | 5.8621947675e-15 |
+
+At the common final physical time, relative full FE differences are
+5.3135716728e-6 (coarse vs medium) and 1.3867672805e-6
+(medium vs fine). Their ratio implies **apparent order 1.93795623**;
+BDF2 second order is *consistent with* this observation but not
+formally established by it.
+
+The Hamiltonian change decreases by about a factor four per halving
+of dt for this inviscid homogeneous-boundary setting. The relative
+energy defect normalized to the **actual energy exchange** is still
+one for zero boundary input: **do not claim exact power preservation**.
+In particular, this does not explain the earlier nearly dt-independent
+defect in the *separate* viscous rotating boundary-controlled LHMNC
+simulation.
+
+Full native FE data and diagnostics:
+https://github.com/g-haine/scrimp/actions/runs/46630605683
+
 
 Traceability: https://github.com/g-haine/scrimp/issues/34 and draft
 https://github.com/g-haine/scrimp/pull/33.
