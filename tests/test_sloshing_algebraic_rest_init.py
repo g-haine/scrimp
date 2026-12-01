@@ -25,6 +25,11 @@ def main():
     )
     report=tank.sloshing_algebraic_rest_report
     model=tank.gf_model
+    # DPHS re-enables all GetFEM bricks after TS.solve() for user inspection.
+    # A standalone IFunction audit MUST restore the callback contract:
+    # selectively enable only dt bricks during mass assembly, never the
+    # entire post-solve model (else the tangent contains constitutive rows).
+    tank.disable_all_bricks()
     assert report["kkt_residual_l2"] < 1e-10
     assert report["wall_acceleration_residual"] < 1e-10
     z0=np.asarray(tank.solution["z"][0],dtype=float)
