@@ -51,24 +51,44 @@ This is *not* proof of an order-1 FE state trajectory or exact discrete
 energy conservation. The closed-loop final Lyapunov gain is mostly
 mean-level regulation rather than demonstrated mass-independent damping.
 
-### Spatial refinement: NEW RELEASE GATE (pending native data)
+### Spatial refinement: COMPLETED bounded native comparison (2026-12-01)
 
-- [ ] **Native** viscous rotating controlled model, same physics,
-  discretization order CG2, geometrical order 2, forcing/feedback
-  schedules, `dt=.01`, `T=12`, MPI1, both `open`/`closed`.
-  Compare original corrected `h=.25` against `h=.20` with
-  `simulations/run_lhmnc_spatial_v131.sh` in the independent
-  research workspace (not in released code).
-- [ ] Compare actual GetFEM time traces at identical physical times:
-  H, L, K, mass, mean height, boundary flux, cumulative work/dissipation,
-  energy/mass balance and feedback-law residual. Report area/geometry
-  changes; refine **both** disks on geometrical order 2.
-- [ ] Do not compare FE **coefficients** of different meshes as though
-  they lived in a common FE space; two mesh levels do not establish an
-  asymptotic spatial convergence order.
-- [ ] Retain separate output roots and manifest/source SHA; no overwrite.
-- [ ] If required, a third mesh h=.16 or an actual common-mesh
-  reconstruction norm is a **separate** convergence qualification.
+- [x] Actual MPI1 viscous/rotating/controlled LHMNC run,
+  identical physical model and driver SHA256, two meshes
+  **h=.25 → h=.20**, CG2, geometrical order 2, CN dt=.01,
+  T=12, full open/closed controller schedule. All four cases
+  accepted 1200 steps, 0 rejections and 0 nonlinear failures.
+- [x] Independent comparison of **1201 real GetFEM-integrated
+  saved observables** on bitwise identical physical time grids:
+  H, L, K, mass, mean height, dissipation, wall work, normal
+  feedback, cumulative outflow, energy and mass balances.
+- [x] Discrete-disk geometry area difference diagnosed:
+  relative **3.364949e-6**, with area-normalized observables
+  and height conservation checked independently.
+- [x] Max energy residual open **1.1504741e-7 → 1.0797811e-7**;
+  closed **1.8120361e-6 → 1.8401061e-6**. Maximum mass
+  residual closed **1.5545504e-7 → 1.5618790e-7**.
+  Corrected physical energy accounting survives mesh refinement,
+  but is **not monotone in all cases**.
+- [x] **Scientific sensitivity explicitly retained**:
+  at t=.97 the refined kinetic energy is **15.86% lower**
+  than the h=.25 value; final closed K differs by **−5.90%**
+  and cumulative viscosity by **+6.21%**. Do not claim
+  full velocity/dissipation spatial convergence or field L²
+  convergence from these two meshes.
+- [x] ZIP CRC, original driver source hash, experimental SCRIMP
+  import provenance and source commit verified.
+- [x] Native evidence documented without overwriting prior
+  outputs in `docs/V131_SPATIAL_QUALIFICATION_20261201.md`;
+  fine archive SHA256
+  `7e21b48e43542b7989b6c80fded32333116b6fa6999426d2750aa7ad2aa55667`.
+
+**Disposition:** the deliberately bounded **two-grid spatial robustness
+release gate passes**. Further h=.16 or common-geometry physical FE-L²
+work is recommended before making field-level *publication* claims;
+it is not a new unconditional blocker for a focused correctness
+patch release. This result is MPI1 only; MPI2 has its own existing
+native canonical SWE and mixed-brick acceptance.
 
 ## 3. Source/CI readiness before integration
 
@@ -78,7 +98,7 @@ mean-level regulation rather than demonstrated mass-independent damping.
 - [x] Canonical SWE short physical MPI parity and temporal refinement.
 - [ ] Review partial-mass PETSc COO/CSR distributed assembly,
   graph reuse and workspace reset; no unbounded memory growth.
-- [ ] Pass the new spatial acceptance above.
+- [x] Pass bounded two-grid spatial-robustness acceptance above; local field convergence not claimed.
 - [ ] Audit existing unrelated red checks against the actual 1.3.0 tag:
   legacy mock/interface source guards and power-source literal checks.
   Repair **tests if obsolete**, or correct behavior if a real regression
@@ -125,6 +145,6 @@ This is a release **checklist, not a publication script**.
    a user-visible published artifact and `Fixes #34` on #33
    has the intended issue linkage.
 
-**Release-blocking:** spatial science review, integration CI, wheel
+**Release-blocking:** merge conflict resolution, final integration CI, wheel
 version audit, fresh Docker candidate acceptance. No false claim
 that v1.3.1 exists before its exact artifacts are published.
