@@ -61,7 +61,6 @@ jobs:
             2>&1 | tee sloshing-self-test.log
           grep -q PASS_SLOSHING_ONE_FILE_GIF_NPZ_CSV_SELF_TEST \
             sloshing-self-test.log
-            sloshing-semidiscrete-audit.log
       - name: Genuine native 1-D PDE plus rigid ODE short solve and GIF
         run: |
           set -euo pipefail
@@ -150,6 +149,7 @@ jobs:
           name: sloshing-research-original-variables-gif-and-diagnostics
           path: |
             sloshing-self-test.log
+            sloshing-semidiscrete-audit.log
             sandbox/outputs/sloshing_ci/
             sandbox/outputs/sloshing_ci_closed/
           if-no-files-found: warn
