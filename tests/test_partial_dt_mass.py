@@ -133,6 +133,35 @@ class PartialMassTests(unittest.TestCase):
         # it would remove the necessary derivative w.r.t. height.
         self.assertGreater(abs(hessian[0, 0]), .39)
 
+    def test_mixed_bricks_use_independent_projectors_and_full_hessian(self):
+        # Two nonlinear primitives Q1=hp and Q2=h*h*p select distinct
+        # time states; projection must be applied BEFORE summing.
+        h, p = 2., 3.
+        raw1 = MockMat([[p, h], [0., 0.]])
+        raw2 = MockMat([[0., 0.], [2*h*p, h*h]])
+        partial.retain_time_columns(
+            raw1, partial.time_column_mask(MockModel(), ('p',), 2))
+        partial.retain_time_columns(
+            raw2, partial.time_column_mask(MockModel(), ('h',), 2))
+        total = raw1.dense + raw2.dense
+        np.testing.assert_array_equal(total, [[0., h], [2*h*p, 0.]])
+        zd = np.array([.7, .4])
+        np.testing.assert_allclose(total @ zd, [h*zd[1], 2*h*p*zd[0]])
+
+        def mass_action(state):
+            height, momentum = state
+            return np.array([height*zd[1], 2*height*momentum*zd[0]])
+
+        direction = np.array([.031, -.023])
+        eps = 1e-6
+        actual = (
+            mass_action(np.array([h,p])+eps*direction)
+            - mass_action(np.array([h,p])-eps*direction)
+        )/(2*eps)
+        # Hessian output columns for h and p are NOT selected away.
+        jac = np.array([[zd[1], 0.], [2*p*zd[0], 2*h*zd[0]]])
+        np.testing.assert_allclose(actual, jac @ direction, atol=1e-9)
+
     def test_selects_independent_fe_intervals(self):
         self.assertEqual(
             partial.time_column_mask(MockModel(), ("h",), 2).tolist(),
