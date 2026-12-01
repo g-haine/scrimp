@@ -32,7 +32,7 @@ user.
    not yet released):** unannotated nonlinear ``dt=True``
    expressions such as ``h*p.Test_p`` differentiate the full
    product, not automatically only momentum. For the physical
-   `:math:\`h\\partial_t p\`` term, use
+   time-mass term ``h * d_t(p)``, use
    ``dt_variables=("p",)`` with the corrected branch/release.
    This option does not silently alter preexisting user bricks.
    See :doc:`nonlinear_mass`, issue #34 and draft PR #33.
