@@ -155,12 +155,13 @@ class DirectLinearControlTests(unittest.TestCase):
     def test_only_bare_known_model_symbols_are_exactly_linear(self):
         helper=self.methods["_control_expression_is_direct_linear_feedback"]
         vars={"Y_w","Y_T","p"}
-        for text in ("Y_w","+Y_T","-Y_T"," - Y_w ","p"):
+        for text in ("Y_w","+Y_T","-Y_T"," - Y_w ","p",
+                     "2*Y_w","-0.5*Y_w","2.5e-3*Y_T"):
             with self.subTest(text=text):
                 self.assertTrue(helper(text,vars))
         for text in (
             "Y_w*Y_w","Y_w*Y_T","Y_w+Y_T",
-            "2*Y_w","sin(Y_w)","Y_w(t)","-macro",
+            "sin(Y_w)","Y_w(t)","-macro",
             "0.","sin(t)","Y_w+1.","(Y_w)","Y_w/2",
             "Y_T**2","Y_w, Y_T","",
         ):
