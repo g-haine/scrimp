@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-# SCRIMP v1.3.0 CANDIDATE. Do not overwrite scrimp-mpi:local until qualified.
+# Shared local SCRIMP research Docker build: keep the numerical stack cached.
 # Native dependencies are intentionally built BEFORE copying SCRIMP sources:
 # edits to Python, examples or docs only rebuild the final inexpensive layers.
 FROM mambaorg/micromamba:2.10.0-ubuntu24.04
@@ -130,7 +130,7 @@ RUN python -m pip install --no-deps --no-build-isolation -e . \
 # revision must not force an expensive native rebuild.
 ARG SCRIMP_REVISION=unknown
 LABEL org.opencontainers.image.source="https://github.com/g-haine/scrimp" \
-      org.opencontainers.image.title="SCRIMP v1.3.1 release candidate (unqualified)" \
+      org.opencontainers.image.title="SCRIMP locally compiled research runtime" \
       org.opencontainers.image.revision="${SCRIMP_REVISION}"
 
 CMD ["/bin/bash"]
