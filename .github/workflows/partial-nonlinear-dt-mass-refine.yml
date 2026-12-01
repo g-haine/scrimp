@@ -1,0 +1,30 @@
+name: Partial nonlinear dt mass — BDF2 temporal refinement
+
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  shallow-water-refinement:
+    name: GetFEM/PETSc corrected SWE BDF2 three-grid refinement
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Pull released numerical dependencies
+        run: docker pull ghcr.io/g-haine/scrimp:1.3.0
+      - name: Run three genuine BDF2 physical trajectories and audit FE errors
+        run: bash scripts/run-partial-dt-shallow-refinement.sh
+      - name: Archive time refinement trajectories and scientific diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: partial-nonlinear-dt-shallow-refinement
+          path: sandbox/outputs/partial-mass-refine-*/
+          if-no-files-found: warn
+          retention-days: 14
