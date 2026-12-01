@@ -1,231 +1,109 @@
-# Experimental coupled PDE–ODE sloshing tank
+# Sloshing tank — original-variable, one-file SCRIMP v1.3.1 research prototype
 
-This branch adds the first **spatially global scalar ports** to SCRIMP,
-with an experimental full-domain 1-D viscous shallow-water / translating-tank
-example at [`sandbox/sloshing_tank.py`](sloshing_tank.py).
+The full **PDE + ODE model, initial conditions, PETSc integration, FE
+interpolation, native diagnostics, NPZ/CSV, Hamiltonian PNG and animated GIF**
+now live in exactly **one Python file**:
+[`sandbox/sloshing_tank.py`](sloshing_tank.py).
 
-**Status: prototype.** No successful full GetFEM/PETSc run has yet been
-performed in the development environment. Do not interpret the notebook's
-previous DG(0) "total momentum" as a genuine lumped state. Please validate
-the discretization, boundary conditions, convergence, and energy budget
-before relying on this example for research results.
+The source is heavily annotated, with the original mathematical expressions,
+GetFEM weak-form choices, and each user-facing option explained. There is
+**no `ffmpeg` or MP4 dependency**: `matplotlib.animation.PillowWriter`
+writes the GIF directly. Matplotlib and Pillow are already available in
+the published SCRIMP v1.3.1 image.
 
-## How to use it
+## Model: original variables from SWE_Tank.pdf
 
-In an installed SCRIMP environment with GetFEM, PETSc, Gmsh, etc.:
-
-```bash
-python -m unittest tests.test_lumped_ports
-python sandbox/sloshing_tank.py
-```
-
-The example prints the defects for
+Unlike the former conservative workaround `mom=alpha_h*alpha_2`,
+the new script uses the original original fluid states
 
 ```text
-Mt*v + integral(mom) dx - P = 0
-P(t)-P(0) - integral_0^t force(s) ds = 0
+alpha_h = b*h
+alpha_2 = rho*(u+v)
+P = Mt*v + integral(alpha_h*alpha_2) dx
+D = tank position
 ```
 
-and, when run as a script, plots the total Hamiltonian (including the
-tank kinetic energy). For shorter simulations without plotting:
+with one global algebraic tank speed `v` and the original Hamiltonian.
+The nonlinear momentum-mass brick uses the **SCRIMP v1.3.1** API:
 
 ```python
-from sandbox.sloshing_tank import sloshing_tank
-sim = sloshing_tank(mesh_size=0.1, final_time=0.05, plot=False)
+S.Brick(
+    "M_alpha_2", "alpha_h*alpha_2*Test_alpha_2", [1],
+    dt=True, linear=False, position="flow",
+    dt_variables=("alpha_2",),
+)
 ```
 
-## Solver output and energy diagnostics
+This means `alpha_h * d_t(alpha_2)`, **not** the unphysical extra
+`alpha_2 * d_t(alpha_h)`. The nonlinear lumped DAE uses the deliberately
+selected **`init_step_ts_type="pseudo"`** initializer: the v1.3.1
+default linear-only algebraic projection cannot handle this model.
 
-The GetFEM build used here may print `Assembly time ...` on every
-assembly, even with `gf.util_trace_level(0)`. In GetFEM's C++ source
-this line is written to `std::cout` under `GETFEM_PARA_LEVEL > 0`
-without consulting the Python trace level. To filter **only this line**
-from a terminal session without modifying SCRIMP or GetFEM:
+## Reproduce the actual GIF with SCRIMP 1.3.1
+
+Using the checked-out `feature/sloshing-tank-v131` branch, with Docker:
 
 ```bash
-set -o pipefail
-python -u sandbox/sloshing_tank.py | sed -u -E 's/Assembly time [0-9.eE+-]+//g; /^[[:space:]]*$/d'
+mkdir -p outputs/sloshing_tank_v131
+docker run --rm --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache -e MPLBACKEND=Agg \
+  -e OMP_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 \
+  -v "$PWD:/work:rw" -w /work \
+  ghcr.io/g-haine/scrimp:1.3.1 \
+  python sandbox/sloshing_tank.py \
+    --mode both --mesh-size 0.1 \
+    --time-step 0.002 --final-time 0.1 \
+    --fps 10 --seconds 8 \
+    --output-dir outputs/sloshing_tank_v131
 ```
 
-Use `2>&1` before the pipe if stderr should be filtered together with
-stdout. The QT Wayland plugin warning is unrelated.
+The same command works inside the configured v1.3.1 devcontainer
+without the outer `docker run`.
 
-The script's `plot=True` mode now plots kinetic energy terms separately,
-and compares `H(t)-H(0)` against accumulated mechanical work minus viscous
-dissipation. The full absolute Hamiltonian can still be plotted via
-`sim.plot_Hamiltonian(with_powers=False)`, but its gravitational offset
-obscures the small variations in this example.
+Results in the output directory:
+`sloshing_tank.npz` (portable true GetFEM fields),
+`sloshing_tank.balance.csv`, `sloshing_tank.metrics.json`,
+`sloshing_tank_hamiltonian.png`, and `sloshing_tank.gif`.
 
-## Fixed-step convergence study
-
-The first successful simulation had an energy-balance defect around
-3.53e-5 at t about 0.19 (the plot stopped before the requested t_f=0.2
-because the solver used PETSc's stepover mode and the extra final sample
-was later discarded). The two energy curves nearly coincide, but this
-is **not yet** a mesh/time convergence demonstration.
-
-This branch now sets `ts_exact_final_time="matchstep"` for the sandbox
-and records the final state explicitly when the exact endpoint is
-reached. The example also accepts `time_step`, `save_step`, and
-`adaptive` arguments. For reproducible fixed-step BDF2 tests:
+Regenerate an animated GIF **without re-running the PDE**:
 
 ```bash
-python sandbox/tank_convergence.py
+python sandbox/sloshing_tank.py --mode render \
+  --data outputs/sloshing_tank_v131/sloshing_tank.npz \
+  --output-dir outputs/sloshing_tank_rerendered
 ```
 
-That script evaluates two meshes (h=0.05, 0.025) and three fixed time
-steps (dt=0.008, 0.004, 0.002), prints mass, momentum and energy
-defects, estimates refinement ratios and writes
-`outputs/tank_convergence.csv`. Since the external force is known
-analytically, the momentum diagnostic now compares to its **exact**
-impulse as well as to the trapezoidal integration.
+This render-only command requires just NumPy, Matplotlib and Pillow,
+**not** GetFEM, PETSc, SCRIMP or `ffmpeg`.
+
+Offline visual self-test (uses intentionally synthetic arrays only
+to test the GIF writer and CSV/NPZ round-trip):
 
 ```bash
-python sandbox/tank_convergence.py --mesh 0.05 0.025 --dt 0.008 0.004 0.002
+python sandbox/sloshing_tank.py --self-test
 ```
 
-These changes have **not yet been executed on a GetFEM/PETSc-equipped
-machine**. Please report any PETSc option / endpoint handling errors.
+## Acceptance and physical limitations
 
-## New API
+A **real released-image GetFEM/PETSc CN** short simulation, time
+0→0.02, dt=0.01, passed: relative to the actual physical model,
+mass error 8.88e-16, global scalar constraint 1.78e-12,
+exact-force-impulse defect 4.13e-8, energy/work accounting defect
+2.03e-6. Actual PNG/GIF/NPZ/CSV artifacts were created and retained.
 
-Use a dynamic global scalar state and effort as follows:
+[Native GitHub Actions evidence and artifacts](https://github.com/g-haine/scrimp/actions/runs/46660648671).
 
-```python
-P = S.State("P", "Total momentum", "lumped")
-sim.add_state(P)
-sim.add_costate(S.CoState("e_P", "Tank velocity", P))
-sim.add_lumped_port("P")
-sim.set_initial_value("P", 0.)
-```
+**Research prototype, not yet a qualified closed-wall model**:
+the old omitted boundary terms remain omitted. A measured maximum
+relative fluid speed at the tank walls is 5.43e-4 even in the short
+successful run, so exact impermeability is *not enforced*. The reported
+viscous/energy balance is a diagnostic conditional on the intended
+closed-wall model; do not infer exact energy preservation, full physical
+wall boundary conditions, pointwise positive CG2 height or spatial
+convergence. The long-time 15-second visualization needs separate
+native qualification.
 
-For one scalar algebraic unknown:
-
-```python
-sim.add_port(S.Port("velocity", "v", "unused", "lumped",
-                    algebraic=True, substituted=True))
-sim.add_lumped_port("velocity")
-```
-
-A lumped port has **one** GetFEM degree of freedom regardless of the
-number of mesh elements. No FEM should be added to a lumped port. Such
-ports have `region=None`; they can be used in GWFL expressions over a
-distributed domain. Since a test function for a global scalar is constant,
-an integrated ODE residual must be divided by the **domain measure**:
-
-```text
-(P - forcing)*Test_P/ell
-```
-
-when the domain is a one-dimensional interval of length `ell`. In
-contrast, the algebraic constraint
-
-```text
-(mom + (Mt*v-P)/ell)*Test_v
-```
-
-enforces `integral(mom) dx + Mt*v - P = 0` in a **single global row**.
-
-The backend also synchronizes the GetFEM state with each PETSc trial iterate
-when global scalar ports are active. Without that update, nonlinear
-PDE–ODE couplings are assembled using stale iterates. The original
-nonlinear mass-matrix mechanism has **not** been altered in this branch.
-
-## Why conservative fluid momentum?
-
-The source PDF uses `alpha_h=b*h`, `alpha_2=rho*(u+v)`, and
-`P=Mt*v+integral(alpha_h*alpha_2)`. Direct discretization of its second
-equation gives `M(alpha_h)*d(alpha_2)/dt`, a state-dependent mass matrix.
-
-The example uses instead
-
-```text
-a_h = alpha_h
-mom = alpha_h * alpha_2
-v = (P - integral(mom) dx)/Mt
-```
-
-with Hamiltonian
-
-```text
-H = integral(mom^2/(2*rho*a_h) + rho*g*a_h^2/(2*b)) dx
-    + Mt*v^2/2
-```
-
-and efforts
-
-```text
-e_h = rho*g*a_h/b - mom^2/(2*rho*a_h^2)
-e_m = mom/(rho*a_h) - v
-e_P = v,  e_pos = 0
-```
-
-The associated noncanonical skew operator is
-
-```text
-J(h,m) = [[0,                          -d_x(a_h * .)],
-          [-a_h*d_x, -d_x(mom * .) - mom*d_x]]
-```
-
-and `R` dissipates `integral(rho*nu*a_h*(d_x e_m)^2)`. The
-finite-dimensional canonical pair is `(P,pos)`, and `P_dot=force(t)`.
-The total-energy identity at the continuous level is
-
-```text
-dH/dt = force(t)*v - integral(rho*nu*a_h*(d_x e_m)^2) dx
-```
-
-for closed, impermeable walls with zero power flux.
-
-## Why the first run stopped at t=0.0244 s
-
-The first recorded run reached only 0.0243965 s and returned a huge
-energy-balance defect, despite excellent mass conservation (9e-15) and
-global constraint satisfaction (2e-16). Its total-momentum defect
-(0.0003737) was almost exactly twice the **positive** applied impulse
-(0.0001866), strongly suggesting the forcing sign was inverted.
-
-GetFEM's `model.rhs()` from `build_rhs` is **minus the assembled
-nonlinear weak-form residual**. SCRIMP's legacy `IFunction` computes
-`K_tangent*z + rhs`, which is correct for certain homogeneous quadratic
-weak forms but **incorrect for constant forcing and rational constitutive
-terms**. In this branch, systems with global scalar ports and linear
-time-derivative mass matrices now use the actual nonlinear residual
-
-```text
-IFunction(t,z,zdot) = M_linear*zdot + K_linear*z - GetFEM_rhs_nonlinear
-IJacobian           = shift*M_linear + K_linear + K_nonlinear_tangent
-```
-
-The force-sign regression test in `tests/test_lumped_ports.py` checks the
-simple ODE `P_dot = 2`. **This correction remains to be verified in the
-target GetFEM/PETSc runtime**; it has not yet been rerun or validated.
-
-## Important limitations and follow-up checks
-
-1. The current finite-element weak forms omit boundary power terms. This
-   models homogeneous zero-boundary-power / impermeable walls formally,
-   but does **not** independently impose `e_m=0` pointwise. A follow-up
-   should formulate explicit boundary ports/constraints and check the
-   boundary traces. No-slip and viscosity-induced boundary stresses
-   require particular care.
-2. There is no positivity limiter for `a_h`; choose strictly positive
-   initial fluid depth and monitor it. No wetting/drying.
-3. Correct discrete skew symmetry and viscous dissipation must be
-   checked numerically after running the coupled model, especially for
-   different FE orders and mesh refinements.
-4. Time integration with BDF2 is not energy conserving. In addition to
-   the algebraic and momentum residuals, compare discrete energy changes
-   with mechanical work minus viscous dissipation (and numerical losses).
-5. The original file `swe_diss_tank.ipynb` treated `P` as a DG(0)
-   field; this is *not* equivalent to one global DOF.
-6. The nonstandard mass-brick issue for `a_h*d(alpha_2)/dt` remains
-   separate. This sandbox example deliberately avoids that issue by
-   using conservative momentum.
-7. `DPHS.export_to_pv` is for FEM variables; do not call it on `P`,
-   `pos`, or `v`. Their trajectories are available with
-   `get_solution(...)`.
-
-The aim is to keep the feature narrowly scoped until validated in a full
-SCRIMP numerical environment. No change has been made to the repository's
-default branch.
+The previous MP4-only branch `feature/sloshing-tank-mp4` (closed PR
+#21) is retained solely as historical source evidence; its two-file
+simulation/renderer and `ffmpeg` dependency are no longer part of
+this one-file workflow.
