@@ -1816,8 +1816,11 @@ class DPHS:
                 scratch = self.nl_mass.duplicate(copy=True)
                 self._partial_mass_tangent_workspace = scratch
             structure = PETSc.Mat.Structure.DIFFERENT_NONZERO_PATTERN
-            self.nl_mass.zeroEntries()
+            self.nl_mass.setOption(
+                PETSc.Mat.Option.NEW_NONZERO_ALLOCATION_ERR, False
+            )
             try:
+                self.nl_mass.zeroEntries()
                 for brick in selective:
                     self._assemble_single_nl_mass_tangent(brick, scratch)
                     names = brick.get_dt_variables()
@@ -1834,6 +1837,9 @@ class DPHS:
                 self.nl_mass.assemble()
             finally:
                 self.disable_all_bricks()
+                self.nl_mass.setOption(
+                    PETSc.Mat.Option.NEW_NONZERO_ALLOCATION_ERR, True
+                )
         else:
             # Preserve the v1.3.0 unannotated primitive semantics.
             for _, brick in self.bricks.items():
