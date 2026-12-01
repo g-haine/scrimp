@@ -1,0 +1,57 @@
+name: Sloshing research - one-time branch consolidation cleanup
+
+on:
+  push:
+    branches:
+      - research/sloshing-tank
+
+permissions:
+  contents: write
+
+jobs:
+  prune-historical-branches:
+    if: github.repository == 'g-haine/scrimp'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Verify both exact branch tips are ancestors of research before atomic deletion
+        run: |
+          set -euo pipefail
+          git fetch origin --prune
+          git rev-parse --verify origin/research/sloshing-tank
+          declare -A expected=(
+            [feature/sloshing-tank-v131]=bc18179c204ddd2120efabc611ffe0516452be32
+            [feature/sloshing-tank-mp4]=76e833c3fefed78ce709b159b12c7f39ce23f9cf
+          )
+          deletions=()
+          leases=()
+          for branch in feature/sloshing-tank-v131 feature/sloshing-tank-mp4; do
+            sha="$(git ls-remote origin "refs/heads/$branch" | cut -f1)"
+            if [[ -z "$sha" ]]; then
+              echo "ALREADY_REMOVED: $branch"
+              continue
+            fi
+            test "$sha" = "${expected[$branch]}"
+            test "$(git rev-parse "refs/remotes/origin/$branch")" = "$sha"
+            # Git *object reachability*, not matching file contents:
+            # prevents losing either unmerged original research history.
+            git merge-base --is-ancestor "$sha" origin/research/sloshing-tank
+            leases+=("--force-with-lease=refs/heads/$branch:$sha")
+            deletions+=(":refs/heads/$branch")
+            echo "PRESERVED_IN_RESEARCH_HISTORY: $branch ($sha)"
+          done
+          if [[ "${#deletions[@]}" -ne 0 ]]; then
+            git push --atomic "${leases[@]}" origin "${deletions[@]}"
+          fi
+          git fetch origin --prune
+          for branch in feature/sloshing-tank-v131 feature/sloshing-tank-mp4; do
+            if git ls-remote origin "refs/heads/$branch" | grep -q .; then
+              echo "ERROR: stale branch ref remains: $branch" >&2
+              exit 1
+            fi
+          done
+          echo PASS_SLOSHING_RESEARCH_ONLY_BRANCH_REFS
