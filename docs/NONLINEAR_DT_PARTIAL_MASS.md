@@ -209,10 +209,27 @@ discrete disk area changes. Different FE spaces must not be compared
 by raw coefficient vectors, and two spatial levels cannot certify an
 asymptotic convergence order.
 
-**As of this documentation revision, the h=.20 native results have
-not yet been provided or qualified.** The 1.3.1 merge, source version
-bump, Docker candidate and stable publication are consequently gated
-by this experiment and the additional tests listed in
+**This two-grid spatial protocol is now completed and independently
+qualified with bounded scope.** Both open and closed MPI1 simulations
+at h=.20 reached T=12 with 1200 accepted steps and no solver
+failures. Max absolute corrected energy accounting defect stayed
+small: open 1.1505e-7 (h=.25) -> 1.0798e-7 (h=.20); closed
+1.8120e-6 -> 1.8401e-6. Final closed mean height moved by
+only 2.45e-5, supporting robust level regulation. The transient
+kinetic energy at t=.97 changed by -15.86%, and the final
+closed kinetic energy by -5.90%; **spatial field/dissipation
+convergence has NOT been demonstrated**. The disk area changes
+by 3.36e-6 relatively; the audit includes area-normalized
+integrals.
+
+The complete native source/run provenance, ZIP SHA256 and all
+limitations are recorded in
+`docs/V131_SPATIAL_QUALIFICATION_20261201.md`.
+
+Remaining 1.3.1 requirements: resolve the currently conflicting
+draft PR relative to master, re-run native and source CI on the
+integrated candidate, then qualify a 1.3.1 wheel and fresh Docker
+candidate before the stable tag/publication. See
 `docs/V131_NONLINEAR_DT_RELEASE_GATE.md`.
 
 See the user-facing source documentation
