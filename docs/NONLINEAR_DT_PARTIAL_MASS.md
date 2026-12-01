@@ -1,6 +1,6 @@
 # Selective nonlinear time derivatives (post-v1.3.0 experimental branch)
 
-**Status:** source implementation; native GetFEM/PETSc regression **pending**.
+**Status:** native GetFEM/PETSc **minimal and full weak-form MPI1/MPI2 Jacobian regression PASS** (2026-12-01); **genuine time integration / energy and mass review pending**.
 This feature is on `fix/nonlinear-dt-partial-mass`, based on the
 immutable v1.3.0 release. It is not part of the published 1.3.0 image.
 
@@ -124,3 +124,31 @@ validation.** In an independent LHMNC project, update its momentum
 dt brick with `dt_variables=("p",)` when running against this
 experimental SCRIMP branch; the stable Docker image alone does not
 contain this new API.
+
+
+## Actual native evidence (2026-12-01)
+
+- Discriminating minimal GetFEM/PETSc model, 78 DOFs, MPI1/MPI2:
+  selected `p*hdot` contribution `0`; unselected GetFEM negative
+  control `0.04861111111115021`; `h*pdot` nonzero, magnitude
+  `0.17358964201961055`. Production residual/Jacobian central-FD
+  discrepancies `9.48497e-12` and `8.56699e-12` for MPI1/2.
+  Source commit `f99211338902f83d80198edf0e77613b9b997ff5`;
+  user-uploaded audit archive `partial-mass-f992113-20261201T103454Z-49559.zip`.
+- Complete corrected canonical inviscid Saint-Venant, 1246 DOFs,
+  genuine frozen explicit gyroscopic forcing, independent nonzero
+  time derivative, MPI1/MPI2: corrected Jacobian FD maxima
+  `1.10986062e-8` and `1.06984619e-8` vs legacy
+  `2.55607878e-6` and `2.55607708e-6`. The GitHub-native
+  gate `scripts/run-partial-dt-shallow-regression.sh` passed on
+  source revision `da7a220210b12ddda27a169f29a53aae770bcd82`:
+  https://github.com/g-haine/scrimp/actions/runs/46628732381
+- These prove **selected differential-variable semantics and native
+  consistency of the assembled residual/Jacobian**, not exact
+  conservation, convergence order, or physical long-time behavior.
+  The live follow-up is the three-step BDF2 genuine physical
+  integration with preserved FE trajectories in
+  `scripts/run-partial-dt-shallow-physical.sh`.
+
+Traceability: https://github.com/g-haine/scrimp/issues/34 and draft
+https://github.com/g-haine/scrimp/pull/33.
