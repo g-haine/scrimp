@@ -41,6 +41,7 @@ def verify(name, found, expected, *, atol=1e-9, rtol=2e-7):
 
 def main():
     import getfem as gf
+    from petsc4py import PETSc
 
     tank = sloshing_tank(
         mesh_size=0.25, final_time=0.02,
@@ -124,14 +125,14 @@ def main():
         try:
             direction_vec.set(0)
             direction_vec.setValues(
-                np.arange(start, start+len(direction), dtype=int),
+                np.arange(start, start+len(direction), dtype=PETSc.IntType),
                 direction,
             )
             direction_vec.assemble()
             mass.mult(direction_vec, result_vec)
             return real_array(
                 result_vec.getValues(
-                    np.arange(q_start, q_start+q_count, dtype=int)
+                    np.arange(q_start, q_start+q_count, dtype=PETSc.IntType)
                 ), "mass action",
             ).ravel()
         finally:
