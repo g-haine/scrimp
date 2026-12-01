@@ -93,6 +93,42 @@ jobs:
           assert metrics["state"]=="alpha_h, alpha_2, P, D"
           print("PASS_NATIVE_SLOSHING_PDE_ODE_ONE_FILE_GIF")
           PY
+      - name: Unit checks for zero-relative-velocity wall port declarations
+        run: |
+          set -euo pipefail
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+            -v "$PWD:/work:ro" -w /work \
+            "$SCRIMP_IMAGE" \
+            python tests/test_sloshing_walls.py
+      - name: Closed-wall Lagrange multiplier native PDE/ODE pilot
+        run: |
+          set -euo pipefail
+          mkdir -p sandbox/outputs/sloshing_ci_closed
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+            -e MPLBACKEND=Agg -e OMP_NUM_THREADS=1 \
+            -e OPENBLAS_NUM_THREADS=1 \
+            -v "$PWD:/work:rw" -w /work \
+            "$SCRIMP_IMAGE" \
+            python -u sandbox/sloshing_tank.py --mode solve \
+              --walls closed --mesh-size 0.25 --final-time 0.02 \
+              --time-step 0.01 --save-step 0.01 --samples 31 \
+              --output-dir sandbox/outputs/sloshing_ci_closed \
+            2>&1 | tee sandbox/outputs/sloshing_ci_closed/solve.log
+          python - <<'PY'
+          from pathlib import Path
+          import csv,json
+          folder=Path("sandbox/outputs/sloshing_ci_closed")
+          assert (folder/"sloshing_tank.npz").stat().st_size>0
+          rows=list(csv.DictReader((folder/"sloshing_tank.balance.csv").open()))
+          assert len(rows)>=2
+          metrics=json.loads((folder/"sloshing_tank.metrics.json").read_text())
+          assert metrics["walls"]=="closed"
+          assert metrics["wall_velocity_max"]<1e-8, metrics
+          assert abs(metrics["last_saved_time"]-.02)<1e-10
+          print("PASS_NATIVE_SLOSHING_CLOSED_WALL_FE_TRACES")
+          PY
       - name: Retain native numerical evidence and GIF for review
         if: always()
         uses: actions/upload-artifact@v4
@@ -101,5 +137,6 @@ jobs:
           path: |
             sloshing-self-test.log
             sandbox/outputs/sloshing_ci/
+            sandbox/outputs/sloshing_ci_closed/
           if-no-files-found: warn
           retention-days: 14
