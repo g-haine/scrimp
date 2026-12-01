@@ -1,20 +1,20 @@
-First SCRIMP project with VS Code (v1.3.0 preview)
+First SCRIMP project with VS Code (v1.3.0)
 ======================================================
 
 .. important::
 
-   This is the **target v1.3.0 experience**, being developed on
-   the release/1.3.0-preparation branch. The public GHCR v1.3.0 image
-   and the Dev Containers end-to-end qualification are **not yet released**.
+   **SCRIMP v1.3.0 is published**, including the Docker-first
+   user installation. The v1.3.1 nonlinear partial-mass hotfix is
+   under review and not yet released. See :doc:`nonlinear_mass`.
 
 What is on the user's computer?
 -------------------------------
 
 **Docker with a precompiled image is the default v1.3.0 installation
 path.** The local native Conda route remains available for existing
-users and advanced development. The public image and release ZIP are
-not yet available; all examples below that mention the final GHCR tag
-are **future release instructions**, not a present availability claim.
+users and advanced development. The stable v1.3.0 Docker image and
+matching release ZIP are available; examples below describe the
+published release, not a future candidate.
 
 After installation the user has **three separate components**:
 
@@ -49,12 +49,11 @@ The second script checks MPI startup, **not physical MPI parity**.
 Creating the independent workspace
 ----------------------------------
 
-When SCRIMP v1.3.0 is released, download the standalone
-scrimp-project-template.zip archive from GitHub Releases and extract
-it as your own project. The released archive must already contain
-the **verified public Docker image tag** in its Dev Container config,
-so the new user need not edit any image setting. That release asset
-**is not published yet**.
+For SCRIMP v1.3.0, download the standalone
+``scrimp-project-template.zip`` archive from its GitHub Release
+and extract it as your own project. The released archive contains
+the **matching public Docker image tag** in its Dev Container
+configuration, so the new user need not edit the image setting.
 At release packaging time the maintainer must embed the **validated**
 GHCR tag in the ZIP's Dev Container metadata, for example:
 
