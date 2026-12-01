@@ -168,7 +168,8 @@ def shallow_water_eq(
     bricks = [
         # Define the mass matrices of the left-hand side of the "Dirac structure" (position="flow")
         S.Brick("M_h", "h * Test_h", [1], dt=True, position="flow"),
-        S.Brick("M_p", "h * p . Test_p", [1], dt=True, linear=False, position="flow"),
+        S.Brick("M_p", "h * p . Test_p", [1], dt=True, linear=False,
+                dt_variables=("p",), position="flow"),
         S.Brick("M_Y_0", "Y_0 * Test_Y_0", [10], position="flow"),
         S.Brick("M_Y_1", "Y_1 * Test_Y_1", [11], position="flow"),
         S.Brick("M_Y_2", "Y_2 * Test_Y_2", [12], position="flow"),
