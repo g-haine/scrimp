@@ -225,6 +225,8 @@ def initialize_index_reduced_algebraic(system):
         report.update({
             "native_initial_algebraic_residual_l2": initial_norm,
             "native_final_algebraic_residual_l2": final_alg,
+            "native_final_residual_l2": final_alg,
+            "accuracy_target_met": bool(final_alg <= target),
             "feasibility_tolerance": tolerance,
             "accuracy_target": target,
             "passes": history,
