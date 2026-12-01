@@ -13,8 +13,8 @@ First SCRIMP project with VS Code (v1.3.0)
 .. warning::
 
    **Upcoming v1.3.1 patch:** for nonlinear partial time-mass
-   terms, explicit ``dt_variables=("p",)`` avoids an unwanted
-   `:math:\`p\\partial_t h\`` term. The stable 1.3.0 image does
+   terms, explicit ``dt_variables=("p",)`` avoids the unwanted
+   ``p * d_t(h)`` term. The stable 1.3.0 image does
    not contain this correction; affected user models must opt in.
    See :doc:`nonlinear_mass` for the precise equations and caveats.
 
