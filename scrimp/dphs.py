@@ -2147,6 +2147,81 @@ class DPHS:
             F.axpy(-1, self._explicit_rhs)
         _mpi_trace("IFunction: residual completed")
 
+    def _add_selective_nonlinear_mass_hessian_fd(self, t, z, zd, P):
+        """Differentiate the selected mass action without spurious dt terms.
+
+        For each GetFEM primitive Q_b, the physical mass is
+        M_b = DQ_b P_b, with P_b projecting onto the chosen time
+        variables. Hence its Newton correction is
+        D2Q_b(z)[., P_b zd]. Schwarz symmetry allows central
+        differences of the FULL tangent DQ_b along P_b zd.
+        Do NOT mask the Hessian correction's output columns.
+        """
+        bricks = self._selective_dt_mass_bricks()
+        if not bricks:
+            return
+
+        work = getattr(self, "_partial_mass_hessian_workspace", None)
+        if work is None:
+            work = (
+                self.nl_mass.duplicate(copy=True),
+                self.nl_mass.duplicate(copy=True),
+            )
+            self._partial_mass_hessian_workspace = work
+        plus, minus = work
+        structure = PETSc.Mat.Structure.DIFFERENT_NONZERO_PATTERN
+        eta0 = float(os.environ.get(
+            "SCRIMP_NONLINEAR_MASS_FD_EPSILON", "1e-4"
+        ))
+        if not np.isfinite(eta0) or eta0 <= 0:
+            raise ValueError("SCRIMP_NONLINEAR_MASS_FD_EPSILON must be > 0")
+        try:
+            for brick in bricks:
+                names = brick.get_dt_variables()
+                if names is None:
+                    direction = zd.copy()
+                else:
+                    if any(name not in self.states for name in names):
+                        raise ValueError(
+                            f"dt_variables must name dynamic states: {names}"
+                        )
+                    mask = time_column_mask(
+                        self.gf_model, names, self.gf_model.nbdof()
+                    )
+                    direction = project_time_direction(zd, mask)
+                try:
+                    dnorm, znorm = float(direction.norm()), float(z.norm())
+                    if not np.isfinite(dnorm) or not np.isfinite(znorm):
+                        raise FloatingPointError("Nonfinite selective mass FD direction")
+                    if dnorm == 0:
+                        continue
+                    eta = eta0 * min(
+                        1., max(1., znorm) / max(1., dnorm)
+                    )
+                    z_plus = z.copy()
+                    z_minus = z.copy()
+                    try:
+                        z_plus.axpy(eta, direction)
+                        z_minus.axpy(-eta, direction)
+                        self._sync_lumped_trial_state(t, z_plus)
+                        self._assemble_single_nl_mass_tangent(brick, plus)
+                        self._sync_lumped_trial_state(t, z_minus)
+                        self._assemble_single_nl_mass_tangent(brick, minus)
+                        plus.axpy(-1., minus, structure=structure)
+                        plus.scale(0.5 / eta)
+                        P.axpy(1., plus, structure=structure)
+                    finally:
+                        z_plus.destroy()
+                        z_minus.destroy()
+                finally:
+                    direction.destroy()
+            P.assemble()
+        finally:
+            # All Newton callbacks must resume from the unperturbed
+            # physical state; restore the selected mass too.
+            self._sync_lumped_trial_state(t, z)
+            self.assemble_nl_mass()
+
     def _add_nonlinear_mass_hessian_fd(self, t, z, zd, P):
         """Add (D_z M(z)[.] ) zd to PETSc's implicit Jacobian.
 
@@ -2161,6 +2236,9 @@ class DPHS:
         remains available for compatibility comparisons.
         """
         if self.linear_mass or zd.norm() == 0:
+            return
+        if self._selective_dt_mass_bricks():
+            self._add_selective_nonlinear_mass_hessian_fd(t, z, zd, P)
             return
 
         eta = float(os.environ.get(
