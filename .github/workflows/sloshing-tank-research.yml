@@ -61,6 +61,7 @@ jobs:
             2>&1 | tee sloshing-self-test.log
           grep -q PASS_SLOSHING_ONE_FILE_GIF_NPZ_CSV_SELF_TEST \
             sloshing-self-test.log
+            sloshing-semidiscrete-audit.log
       - name: Genuine native 1-D PDE plus rigid ODE short solve and GIF
         run: |
           set -euo pipefail
@@ -129,6 +130,19 @@ jobs:
           assert abs(metrics["last_saved_time"]-.02)<1e-10
           print("PASS_NATIVE_SLOSHING_CLOSED_WALL_FE_TRACES")
           PY
+      - name: Native semidiscrete Hamiltonian and selected mass audit
+        run: |
+          set -euo pipefail
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+            -e MPLBACKEND=Agg -e OMP_NUM_THREADS=1 \
+            -e OPENBLAS_NUM_THREADS=1 \
+            -v "$PWD:/work:rw" -w /work \
+            "$SCRIMP_IMAGE" \
+            python -u tests/test_sloshing_semidiscrete_power.py \
+            2>&1 | tee sloshing-semidiscrete-audit.log
+          grep -q PASS_SLOSHING_SEMIDISCRETE_CHAIN_MASS_AND_WALL_POWER \
+            sloshing-semidiscrete-audit.log
       - name: Retain native numerical evidence and GIF for review
         if: always()
         uses: actions/upload-artifact@v4
