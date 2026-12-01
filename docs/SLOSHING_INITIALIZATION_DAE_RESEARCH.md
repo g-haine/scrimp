@@ -1,65 +1,75 @@
-# Sloshing — initialisation algébrique des contraintes
+# Sloshing tank — initialisation DAE générique `algebraic`
 
-## État des lieux
+## Motivation
 
-Le mode historique `pseudo` (par défaut) effectue un pas fictif de durée
-\(\delta t_{\mathrm{init}}=\Delta t^2\) qui déplace légèrement l'état initial.
+L'initialisation historique `pseudo` avance le système pendant
+une petite durée fictive `dt_init=dt**2`. Cette opération modifie
+les coefficients différentiels prescrits : nos archives donnaient
+`v(0)/dt**2 ≈ -1,50824e-4` pour le maillage `h=0,1`.
 
-Dans les archives à h=0,1, `v(0)/dt²` converge vers
-\(-1,50824\times10^{-4}\), valeur retrouvée par le système discret
-d'accélération compatible avec les deux parois.
+La bonne correction est **dans SCRIMP**, pas dans les équations
+particulières du réservoir : l'initialiseur `algebraic` est désormais
+étendu aux DAE non linéaires et aux contraintes de bord différentiées,
+sous les limites de qualification indiquées ci-dessous.
 
-L'initialiseur générique SCRIMP `nonlinear_affine` ne traite pas
-les réactions de bord d'indice supérieur, qui imposent la dérivation
-des contraintes de vitesse relative.
+## Algorithme
 
-## Pilote `algebraic_rest` (opt-in)
+Le système général est `F(t,z,zdot)=M(z)zdot+R(t,z)=0`,
+avec `z=(x,a)` et `x(0)=x0` prescrit. L'initialiseur :
 
-**Restriction explicite :** \(q_0=\alpha_{2,0}=0,\ P_0=D_0=0,\ 
-F_{\mathrm{ext}}(0)=0\), parois imperméables, \(CG_2/CG_1\).
-Les variables algébriques initiales sont
-\(v=e_u=e_P=e_D=0\),
-\(e_h=\rho g\alpha_h/b\).
-Les coefficients différentiels d'origine sont conservés *bit à bit*.
+1. conserve exactement `x0` et projette `a0` sur `F_a(t0,x0,a,0)=0` ;
+2. détermine les noyaux gauche `W` et droit `V` de
+   `J_aa = ∂F_a/∂a` par SVD ;
+3. résout le système général d'accélération/réaction
 
-Avec \(M_{ij}=\int a_0\phi_i\phi_j\),
-\(m_i=\int a_0\phi_i\), et
-\(f_i=-\int a_0\partial_xe_{h,0}\phi_i\),
-les accélérations et réactions sont définies par
+   ```text
+   [ M_dd       J_da V ] [xdot] = [-F_d]
+   [ Wᵀ J_ad     0   ] [ eta]   [-Wᵀ ∂t F_a]
+   ```
 
-\[
-\begin{bmatrix}M&-B\\C&0\end{bmatrix}
-\begin{bmatrix}\dot q_0\\Y_0\end{bmatrix}
-=\begin{bmatrix}f\\0\end{bmatrix},
-\]
-\[
-C_{L,:}=m^\top/M_t+\phi(0)^\top/\rho,\quad
-C_{R,:}=m^\top/M_t+\phi(L)^\top/\rho.
-\]
+4. reconstitue un taux algébrique compatible, vérifie les
+   contraintes différentiées et le **vrai résidu complet IFunction**.
 
-Les deux dernières lignes imposent les contraintes de vitesse
-relative *différentiées* en tenant compte de la dépendance de \(v\).
+Aucun nom de variable, élément fini ou mur propre au réservoir
+ne figure dans cet algorithme.
 
-Le test natif sur l'état initial (h = 0,25 ; T = 0,02) valide l'IFunction
-GetFEM/PETSc : norme du résidu complet 1,08e-14, KKT 8,99e-17,
-contraintes de dérivées aux parois 5,25e-17 et aucun pas rejeté.
-Cette qualification locale ne constitue pas encore une validation de
-la convergence énergétique à T = 1 s.
+## Limites de qualification
 
-## Test de qualification et comparaison
+- L'ancienne voie `algebraic` **linéaire et MPI distribuée** est
+  conservée intégralement.
+- La nouvelle voie utilise un solveur de rang dense avec
+  `MPI=1` et, par défaut, au maximum **512 degrés de liberté**.
+- Elle vise les DAE semi-explicites d'indice 1/2 dont le système
+  différentié est régulier. Les autres cas sont **rejetés explicitement**.
+- Pas de pseudo-pas silencieux et pas de modification des
+  états différentiels initiaux.
+- Cela ne prouve pas l'absence de défaut énergétique dans le
+  schéma CN ; la convergence temporelle reste une expérience distincte.
+
+## Validation
+
+Le calcul natif court à `h=0,25` a détecté **deux contraintes cachées**,
+retrouvé les réactions physiques
+`Y_L ≈ 0,0030077194`, `Y_R ≈ 0,0005509445`, et obtenu
+`||IFunction(t0,z0,zdot0)||₂ ≈ 1,3e-13`.
+La solution est identique à l'ancienne initialisation analytique
+spécifique au réservoir à environ `1e-13` près.
+Le code spécifique a été retiré de `sandbox/sloshing_tank.py`.
+
+## Commandes
+
+Depuis le Dev Container après mise à jour Git :
 
 ```bash
-python tests/test_sloshing_algebraic_rest_init.py
+python tests/test_sloshing_generic_algebraic_init.py
+
 python sandbox/sloshing_tank.py \
-  --walls closed --initialization algebraic_rest --mode solve \
-  --scheme cn --mesh-size 0.1 --time-step 0.0005 \
+  --walls closed --initialization algebraic \
+  --mode solve --scheme cn \
+  --mesh-size 0.1 --time-step 0.0005 \
   --save-step 0.0005 --final-time 1 \
-  --output-dir outputs/sloshing_tank/closed_1s_algebraic_rest
+  --output-dir outputs/sloshing_tank/closed_1s_algebraic
 ```
 
-Comparer à `closed_1s_dt0005` (mode `pseudo` par défaut).
-Le moteur SCRIMP et les intégrateurs CN/BDF restent inchangés.
-
-**Ne pas conclure automatiquement que l'initialisation explique
-le défaut de bilan énergétique restant** : mesurer l'évolution
-du défaut et le résidu de puissance pas à pas.
+Comparer à la référence `closed_1s_dt0005` (`pseudo`),
+sans écraser les données historiques.

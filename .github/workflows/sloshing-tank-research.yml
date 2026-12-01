@@ -142,19 +142,15 @@ jobs:
             2>&1 | tee sloshing-semidiscrete-audit.log
           grep -q PASS_SLOSHING_SEMIDISCRETE_CHAIN_MASS_AND_WALL_POWER \
             sloshing-semidiscrete-audit.log
-      - name: Native high-index algebraic-rest DAE initialization audit
+      - name: Generic index-reduction math unit tests (no problem-specific equations)
         run: |
           set -euo pipefail
           docker run --rm --user "$(id -u):$(id -g)" \
             -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
-            -e MPLBACKEND=Agg -e OMP_NUM_THREADS=1 \
             -e OPENBLAS_NUM_THREADS=1 \
-            -v "$PWD:/work:rw" -w /work \
+            -v "$PWD:/work:ro" -w /work \
             "$SCRIMP_IMAGE" \
-            python -u tests/test_sloshing_algebraic_rest_init.py \
-            2>&1 | tee sloshing-algebraic-rest-audit.log
-          grep -q PASS_SLOSHING_CLOSED_WALL_ALGEBRAIC_REST_DAE \
-            sloshing-algebraic-rest-audit.log
+            python -m unittest -v tests.test_dae_index_reduced_core
       - name: Native generic algebraic index-reduced closed-wall DAE audit
         run: |
           set -euo pipefail
@@ -176,7 +172,6 @@ jobs:
           path: |
             sloshing-self-test.log
             sloshing-semidiscrete-audit.log
-            sloshing-algebraic-rest-audit.log
             sloshing-generic-algebraic-audit.log
             sandbox/outputs/sloshing_ci/
             sandbox/outputs/sloshing_ci_closed/
