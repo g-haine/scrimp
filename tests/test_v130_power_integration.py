@@ -107,7 +107,10 @@ class PowerIntegrationTests(unittest.TestCase):
     def test_public_plot_uses_cn_step_or_explicit_legacy(self):
         s=(ROOT/"scrimp"/"dphs.py").read_text(encoding="utf-8")
         self.assertIn("from scrimp.utils.power_integration import integrate_port_power",s)
-        self.assertIn('sampling = "cn_step" if ts_type == "cn" else "instantaneous"',s)
+        # Actual v1.3.0 API checks consecutive accepted CN steps,
+        # not just ts_type; the old unconditional string is incorrect.
+        self.assertIn("sampling = select_port_power_sampling(", s)
+        self.assertIn("accepted_steps=getattr(self,\"last_ts_steps\",None)",s)
         self.assertIn('sampling = port.get_power_sampling()',s)
         self.assertIn('"instantaneous_trapezoid"',s)
         self.assertIn("values = integrate_port_power(",s)
