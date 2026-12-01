@@ -32,7 +32,7 @@ def distributed_vector(template, values):
     return out
 
 
-def build_system(mesh_dir):
+def build_system(mesh_dir, *, mixed_mass=False):
     sys = S.DPHS("real")
     sys.set_domain(S.Domain(
         "Rectangle", {"L": 1., "l": .5, "h": .35},
@@ -46,9 +46,17 @@ def build_system(mesh_dir):
     sys.add_costate(S.CoState("e_p", "velocity effort", p))
     sys.add_FEM(S.FEM("h", 1, FEM="CG"))
     sys.add_FEM(S.FEM("p", 1, FEM="CG"))
-    sys.add_brick(S.Brick(
-        "M_h", "h*Test_h", [1], dt=True, position="flow",
-    ))
+    if mixed_mass:
+        # A second nonlinear mass brick with an INDEPENDENT selector:
+        # Q_h=h*h, dt_variables=(h,), alongside Q_p=h*p, selector (p,).
+        sys.add_brick(S.Brick(
+            "M_h", "h*h*Test_h", [1], dt=True, linear=False,
+            position="flow", dt_variables=("h",),
+        ))
+    else:
+        sys.add_brick(S.Brick(
+            "M_h", "h*Test_h", [1], dt=True, position="flow",
+        ))
     sys.add_brick(S.Brick(
         "M_p", "h*p.Test_p", [1], dt=True, linear=False,
         position="flow", dt_variables=("p",),
@@ -100,7 +108,8 @@ def main():
         root=0,
     )
     try:
-        sys = build_system(Path(work) / "mesh")
+        mixed = os.environ.get("SCRIMP_PARTIAL_MASS_MIXED") == "1"
+        sys = build_system(Path(work) / "mesh", mixed_mass=mixed)
         n = int(sys.gf_model.nbdof())
         h_start, h_count = map(int, sys.gf_model.interval_of_variable("h"))
         p_start, p_count = map(int, sys.gf_model.interval_of_variable("p"))
@@ -204,6 +213,10 @@ def main():
             print(json.dumps({
                 "status": "PASS_PARTIAL_NONLINEAR_DT_NATIVE",
                 "ranks": mpi.size, "dofs": n,
+                "mass_configuration": (
+                    "two_selective_bricks" if mixed
+                    else "one_selective_brick"
+                ),
                 "spurious_p_hdot": max_leak,
                 "negative_control_raw_p_hdot": raw_leak,
                 "selected_p_pdot_norm": selected_norm,
