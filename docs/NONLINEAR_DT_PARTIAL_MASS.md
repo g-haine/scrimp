@@ -191,5 +191,33 @@ Full native FE data and diagnostics:
 https://github.com/g-haine/scrimp/actions/runs/46630605683
 
 
+## Patch release 1.3.1 preparation and spatial acceptance
+
+The released **1.3.0 image remains immutable**. The native
+opt-in mass correction is prepared for a **1.3.1 patch**, not yet tagged
+or distributed. The new `dt_variables` must be explicitly supplied
+in weak bricks needing partial time derivatives; a version update
+alone does not alter historical unannotated nonlinear bricks.
+
+A strict one-step **spatial** refinement protocol of the corrected
+rotating/viscous/controlled LHMNC model is ready in the *independent*
+research workspace: same CN dt=.01, T=12, identical feedback law and
+physics, curved disk and CG2, **h=.25 → h=.20**, open and closed loop.
+Compare only authentic GetFEM integral observables at identical
+physical times; also compare area-normalized integrals to control for
+discrete disk area changes. Different FE spaces must not be compared
+by raw coefficient vectors, and two spatial levels cannot certify an
+asymptotic convergence order.
+
+**As of this documentation revision, the h=.20 native results have
+not yet been provided or qualified.** The 1.3.1 merge, source version
+bump, Docker candidate and stable publication are consequently gated
+by this experiment and the additional tests listed in
+`docs/V131_NONLINEAR_DT_RELEASE_GATE.md`.
+
+See the user-facing source documentation
+`docs/source/nonlinear_mass.rst` and the draft patch notes
+`docs/V131_RELEASE_NOTES_DRAFT.md`.
+
 Traceability: https://github.com/g-haine/scrimp/issues/34 and draft
 https://github.com/g-haine/scrimp/pull/33.
