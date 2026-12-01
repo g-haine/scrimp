@@ -1,4 +1,4 @@
-First SCRIMP project with VS Code (v1.3.0)
+First SCRIMP project with VS Code (v1.3.1)
 ==========================================
 
 .. important::
@@ -10,22 +10,21 @@ First SCRIMP project with VS Code (v1.3.0)
    Windows/macOS, ARM64 and graphical multi-process MPI debugging
    remain unqualified.
 
-.. warning::
+.. important::
 
-   **Upcoming v1.3.1 patch:** for nonlinear partial time-mass
-   terms, explicit ``dt_variables=("p",)`` avoids the unwanted
-   ``p * d_t(h)`` term. The stable 1.3.0 image does
-   not contain this correction; affected user models must opt in.
-   See :doc:`nonlinear_mass` for the precise equations and caveats.
+   **v1.3.1 nonlinear partial mass:** explicit
+   ``dt_variables=("p",)`` avoids the spurious ``p * d_t(h)``
+   contribution when the model requires ``h * d_t(p)``.
+   Existing user models must opt in; see :doc:`nonlinear_mass`.
 
 What is on the user's computer?
 -------------------------------
 
-**Docker with a precompiled image is the default v1.3.0 installation
+**Docker with a precompiled image is the default v1.3.1 installation
 path.** The native Conda route remains available for existing
 users and advanced development. The user project ZIP is a
-separate `GitHub Release asset
-<https://github.com/g-haine/scrimp/releases/tag/v1.3.0>`_.
+separate `GitHub v1.3.1 Release asset
+<https://github.com/g-haine/scrimp/releases/tag/v1.3.1>`_.
 
 After installation the user has **three separate components**:
 
@@ -60,9 +59,9 @@ The second script checks MPI startup, **not physical MPI parity**.
 Creating the independent workspace
 ----------------------------------
 
-Download ``scrimp-project-template.zip`` from the
-`v1.3.0 GitHub Release
-<https://github.com/g-haine/scrimp/releases/tag/v1.3.0>`_
+Download ``scrimp-project-template-v1.3.1.zip`` from the
+`v1.3.1 GitHub Release
+<https://github.com/g-haine/scrimp/releases/tag/v1.3.1>`_
 and extract it as your own project. The official archive
 already selects ``ghcr.io/g-haine/scrimp:1.3.0`` in the
 Dev Container configuration.
