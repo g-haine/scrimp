@@ -40,6 +40,7 @@ class StubBrick:
     def get_name(self): return self.name
     def get_form(self): return self.form
     def get_regions(self): return self.regions
+    def get_assembly_regions(self): return self.regions
     def get_linear(self): return self.linear
     def get_dt(self): return self.dt
     def get_position(self): return self.position
