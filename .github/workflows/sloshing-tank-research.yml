@@ -22,6 +22,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Check single local Docker builder/runner Bash syntax and safe build context
+        run: |
+          set -euo pipefail
+          bash -n scripts/build-scrimp-local.sh scripts/run-scrimp-local.sh
+          python scripts/audit-v130-docker-context.py
+          grep -q 'SCRIMP_LOCAL_IMAGE:-scrimp-mpi:research' scripts/build-scrimp-local.sh
+          grep -q 'SCRIMP_LOCAL_IMAGE:-scrimp-mpi:research' scripts/run-scrimp-local.sh
+          grep -q -- '--stage-to "$STAGE"' scripts/build-scrimp-local.sh
+          echo PASS_RESEARCH_LOCAL_DOCKER_BUILDER_SOURCE_GATE
       - name: "Static source checks - one Python file, correct partial-time mass, no ffmpeg"
         run: |
           set -euo pipefail
