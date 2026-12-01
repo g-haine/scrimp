@@ -12,12 +12,13 @@ printf 'source_revision=%s\nimage=%s\nmode=two_selective_bricks\n' \
    "$(git rev-parse HEAD)" "$image" > "$out/manifest.txt"
 for ranks in 1 2; do
   mkdir -p "$out/work_${ranks}"
+  container_out="/work/${out#"$root"/}"
   echo "True nonlinear GetFEM/PETSc two-projector assembly, MPI=$ranks"
   docker run --rm --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache -e PYTHONPATH=/work \
     -e OMP_NUM_THREADS=1 -e OPENBLAS_NUM_THREADS=1 \
     -e SCRIMP_PARTIAL_MASS_MIXED=1 \
-    -v "$root:/work:rw" -w "$out/work_${ranks}" \
+    -v "$root:/work:rw" -w "${container_out}/work_${ranks}" \
     "$image" mpiexec --oversubscribe --bind-to none -n "$ranks" \
       python -u /work/sandbox/probe_partial_dt_mass_native.py \
     2>&1 | tee "$out/mpi${ranks}.log"
