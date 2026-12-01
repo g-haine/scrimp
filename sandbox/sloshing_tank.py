@@ -452,10 +452,10 @@ def sloshing_tank(
         raise ValueError("time_scheme must be 'cn' or 'bdf'")
     if walls not in ("open", "closed"):
         raise ValueError("walls must be 'open' or 'closed'")
-    if initialization not in ("pseudo","algebraic_rest"):
-        raise ValueError("initialization must be pseudo or algebraic_rest")
-    if initialization == "algebraic_rest" and walls != "closed":
-        raise ValueError("algebraic_rest is for closed walls only")
+    if initialization not in ("pseudo", "algebraic_rest", "algebraic"):
+        raise ValueError("initialization must be pseudo, algebraic_rest or algebraic")
+    if initialization in ("algebraic", "algebraic_rest") and walls != "closed":
+        raise ValueError("Algebraic DAE pilots currently require closed walls")
 
     # This suppresses GetFEM's Python-level trace verbosity, not C++ logs.
     gf.util_trace_level(0)
@@ -648,12 +648,14 @@ def sloshing_tank(
         # historical "pseudo" initializer is explicitly selected here;
         # it performs a tiny compatible PETSc TS step and may slightly
         # modify the nominal differential initial coefficients.
-        init_step=(initialization=="pseudo"),
+        init_step=(initialization!="algebraic_rest"),
     )
     if initialization=="pseudo":
         options.update(
             init_step_ts_type="pseudo", init_step_dt=float(time_step)**2
         )
+    elif initialization=="algebraic":
+        options["init_step_ts_type"]="algebraic"
     # BDF2 has a formally second-order implicit multistep rule.
     if time_scheme == "bdf":
         options["ts_bdf_order"] = 2
@@ -664,6 +666,14 @@ def sloshing_tank(
 
     # Compute actual FEM/ODE states. If PETSc fails, do NOT render fake data.
     tank.solve()
+    if initialization == "algebraic":
+        report=tank.initialization_report
+        if (report is None or report.get("status")!="PASS" or
+                not report.get("differential_initial_exact",False)):
+            raise AssertionError("Generic algebraic DAE initialization was not accepted")
+        print("algebraic generic initial residual: "
+              f"{report['native_full_initial_residual_l2']:.9e}; "
+              f"hidden constraints: {report['hidden_constraint_count']}",flush=True)
     if algebraic_report is not None:
         initial = real_array(tank.solution["z"][0], "initial full FE state")
         for name,expected in algebraic_report["initial_differential_coefficients"].items():
@@ -1212,7 +1222,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     # Explicit opt-in adaptation; default is reproducible fixed time steps.
     parser.add_argument(
-        "--initialization", choices=("pseudo","algebraic_rest"),
+        "--initialization", choices=("pseudo","algebraic_rest","algebraic"),
         default="pseudo",
         help="Default pseudo time step or research-only exact-rest algebraic DAE",
     )

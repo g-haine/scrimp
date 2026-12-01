@@ -155,6 +155,19 @@ jobs:
             2>&1 | tee sloshing-algebraic-rest-audit.log
           grep -q PASS_SLOSHING_CLOSED_WALL_ALGEBRAIC_REST_DAE \
             sloshing-algebraic-rest-audit.log
+      - name: Native generic algebraic index-reduced closed-wall DAE audit
+        run: |
+          set -euo pipefail
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+            -e MPLBACKEND=Agg -e OMP_NUM_THREADS=1 \
+            -e OPENBLAS_NUM_THREADS=1 \
+            -v "$PWD:/work:rw" -w /work \
+            "$SCRIMP_IMAGE" \
+            python -u tests/test_sloshing_generic_algebraic_init.py \
+            2>&1 | tee sloshing-generic-algebraic-audit.log
+          grep -q PASS_SLOSHING_GENERIC_ALGEBRAIC_INDEX_REDUCTION \
+            sloshing-generic-algebraic-audit.log
       - name: Retain native numerical evidence and GIF for review
         if: always()
         uses: actions/upload-artifact@v4
@@ -164,6 +177,7 @@ jobs:
             sloshing-self-test.log
             sloshing-semidiscrete-audit.log
             sloshing-algebraic-rest-audit.log
+            sloshing-generic-algebraic-audit.log
             sandbox/outputs/sloshing_ci/
             sandbox/outputs/sloshing_ci_closed/
           if-no-files-found: warn
