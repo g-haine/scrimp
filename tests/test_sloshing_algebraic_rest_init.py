@@ -44,6 +44,23 @@ def main():
         tank.IFunction(None,float(tank.solution["t"][0]),z,zd,residual)
         native=float(residual.norm())
         print(f"Native initial IFunction residual: {native:.12e}")
+        print(
+            "Predicted Y and tank acceleration:",report["wall_reactions"],
+            report["tank_acceleration"], flush=True,
+        )
+        for name in (
+            "alpha_h","alpha_2","P","D","e_h","e_u","e_P",
+            "e_D","v","U_L","Y_L","U_R","Y_R",
+        ):
+            i,count=model.interval_of_variable(name)
+            subset=np.asarray(
+                residual.getValues(np.arange(i,i+count,dtype=PETSc.IntType))
+            )
+            print(
+                f"INITIAL RESIDUAL {name}: l2={np.linalg.norm(subset):.12e} "
+                f"vector={subset.tolist()}",
+                flush=True,
+            )
         assert native<1e-8, native
     finally:
         z.destroy()
