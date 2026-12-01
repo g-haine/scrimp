@@ -98,6 +98,11 @@ class MockDPHS:
         self.ports={"q":MockPort(fem,region)}
         self.gf_model=MockModel(fem)
 
+    def _compile_internal_interfaces_if_needed(self):
+        # Source-extracted DPHS.set_initial_value now invokes the
+        # compiler before writing GetFEM data; no interface here.
+        return None
+
     def set_from_vector(self, name, x):
         self.gf_model.set_variable(name,x)
 
