@@ -115,6 +115,7 @@ User's guide
     getfem_gwfl
     initialization
     energy_and_power
+    nonlinear_mass
     explicit_bricks
     performance
     examples
