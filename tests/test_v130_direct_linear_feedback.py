@@ -18,6 +18,7 @@ import logging
 from pathlib import Path
 import re
 import unittest
+import numpy as np
 
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -67,7 +68,7 @@ def actual_dpHs_methods():
     ]
     assert len(helpers)==3 and len(methods)==3
     env={
-        "re":re, "logging":logging, "rank":1,
+        "re":re, "logging":logging, "rank":1, "np":np,
         "Brick":StubBrick,
         "_PRESCRIBED_CONTROL_SYMBOLS":frozenset({
             "t","x","y","z","sin","cos","exp",
