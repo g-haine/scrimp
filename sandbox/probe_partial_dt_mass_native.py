@@ -12,7 +12,9 @@ the real production PETSc IFunction/IJacobian. No physical TS is run.
 """
 
 import json
+import os
 from pathlib import Path
+import shutil
 import tempfile
 
 import numpy as np
@@ -88,9 +90,14 @@ class AuditTS:
 
 def main():
     mpi = MPI.COMM_WORLD
-    with tempfile.TemporaryDirectory() as work:
-        # Distinct native mesh paths per MPI invocation; identical path
-        # on every rank in the same MPI collective call.
+    # A single shared native mesh directory is mandatory for MPI:
+    # independent per-rank TemporaryDirectory paths cannot be imported.
+    work = mpi.bcast(
+        tempfile.mkdtemp(prefix="scrimp-partial-mass-", dir=os.getcwd())
+        if mpi.rank == 0 else None,
+        root=0,
+    )
+    try:
         sys = build_system(Path(work) / "mesh")
         n = int(sys.gf_model.nbdof())
         h_start, h_count = map(int, sys.gf_model.interval_of_variable("h"))
@@ -201,6 +208,10 @@ def main():
                 "relative_jacobian_fd_error": error,
                 "physical_mass": "h*dt(p)",
             }, indent=2), flush=True)
+    finally:
+        mpi.Barrier()
+        if mpi.rank == 0:
+            shutil.rmtree(work)
 
 
 if __name__ == "__main__":
