@@ -67,9 +67,14 @@ class CompatibleBoundarySourceTests(unittest.TestCase):
 
     def test_original_published_example_is_not_rewritten(self):
         source=(ROOT/"examples/heat_wave.py").read_text(encoding="utf-8")
+        # The physical Gaussian remains the default; the canonical
+        # example additionally supports an optional gallery excitation.
         self.assertIn(
-         'hw.set_initial_value("p", "5.*np.exp(-25*((x-0.6)*(x-0.6)+y*y))")',
-         source)
+            'T_initial = "5.*np.exp(-25*((x-0.6)*(x-0.6)+y*y))"',
+            source,
+        )
+        self.assertIn("p_initial = T_initial",source)
+        self.assertIn('hw.set_initial_value("p", p_initial)',source)
         self.assertIn('hw.set_control("Boundary", "0.")',source)
         self.assertIn('init_step_ts_type="algebraic"',source)
 
