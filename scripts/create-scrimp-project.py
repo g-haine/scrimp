@@ -42,9 +42,8 @@ def main() -> int:
     parser.add_argument(
         "--image",
         help="optional explicit Docker image tag "
-             "(e.g. ghcr.io/g-haine/scrimp:1.3.0). "
-             "Default: scrimp-mpi:v1.3.0-rc1 for the current "
-             "pre-release template.")
+             "(e.g. ghcr.io/g-haine/scrimp:1.3.1). "
+             "Default: the version-matched public v1.3.1 image.")
     parser.add_argument(
         "--dry-run", action="store_true",
         help="report files that would be created without writing anything")
