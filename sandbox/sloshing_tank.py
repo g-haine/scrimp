@@ -23,7 +23,7 @@ The older sandbox/sloshing_tank.py used conservative momentum
     mom = alpha_h * alpha_2,
 in part to avoid the historically problematic nonlinear mass matrix.
 This version instead uses the original *nonconservative* state alpha_2.
-The v1.3.1 selector `dt_variables=("alpha_2",)` makes this possible:
+The selective nonlinear-mass API (available since SCRIMP 1.3.1) makes this possible:
     alpha_h * d_t(alpha_2)   (RIGHT),
     d_t(alpha_h * alpha_2)   (WRONG for this particular PDE).
 
@@ -62,7 +62,7 @@ RESEARCH STATUS / PHYSICAL WARNING:
     positivity, or mesh convergence. Likewise CN with a nonlinear
     Hamiltonian does not imply exact discrete energy conservation.
 
-MINIMUM USER WORKFLOW (inside SCRIMP v1.3.1 numerical environment):
+MINIMUM USER WORKFLOW (with SCRIMP >=1.3.1 numerical environment):
     python sandbox/sloshing_tank.py --mode both --final-time 0.1 \\
         --time-step 0.002 --output-dir outputs/sloshing_tank
 
@@ -358,7 +358,7 @@ def sloshing_tank(
         S.Brick("M_alpha_h", "alpha_h*Test_alpha_h", [1],
                 dt=True, position="flow"),
 
-        # (2) KEY v1.3.1 CORRECTION: alpha_h * dt(alpha_2).
+        # (2) SELECTIVE NONLINEAR MASS (available since SCRIMP 1.3.1): alpha_h * dt(alpha_2).
         # The primitive alpha_h*alpha_2*Test_alpha_2 depends on BOTH
         # alpha_h and alpha_2. Without the selector, GetFEM would return
         # dt(alpha_h*alpha_2) = alpha_h*dt(alpha_2)+alpha_2*dt(alpha_h).
@@ -827,7 +827,7 @@ def save_gif(data: TankSeries, destination: Path, *, fps: int = 10,
     tank_ax.set_xlim(left, right)
     tank_ax.set_ylim(ymin, ymax)
     tank_ax.set_ylabel("Height (scaled deviations)")
-    tank_ax.set_title("One-file SCRIMP v1.3.1 translating-tank experiment")
+    tank_ax.set_title("One-file SCRIMP translating-tank research")
     tank_ax.grid(True, alpha=0.16)
     # Draw time-resolved signals in raw, **unamplified** physical units.
     vel_ax.plot(data.times, data.velocities, linewidth=1.5, label="tank velocity v")
@@ -917,7 +917,7 @@ def synthetic_self_test() -> None:
     their provenance is never represented as a native numerical run.
     """
     # Temporary test paths are automatically removed on successful exit.
-    with tempfile.TemporaryDirectory(prefix="sloshing-v131-selftest-") as temp:
+    with tempfile.TemporaryDirectory(prefix="sloshing-selftest-") as temp:
         root = Path(temp)
         # Three values are enough to test interpolation and end frames.
         t = np.asarray([0.0, 0.5, 1.0])
@@ -968,7 +968,7 @@ def synthetic_self_test() -> None:
             assert "energy" in str(exc)
         else:
             raise AssertionError("Invalid energy accounting was not rejected")
-    print("PASS_SLOSHING_V131_ONE_FILE_GIF_NPZ_CSV_SELF_TEST")
+    print("PASS_SLOSHING_ONE_FILE_GIF_NPZ_CSV_SELF_TEST")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -987,7 +987,7 @@ def main(argv: list[str] | None = None) -> None:
                         help="Saved NPZ file to render (render mode)")
     # Every generated artifact is placed in this host-visible directory.
     parser.add_argument("--output-dir", type=Path,
-                        default=Path("outputs/sloshing_tank_v131"))
+                        default=Path("outputs/sloshing_tank"))
     # Original physical FEM mesh resolution (not GIF sampling).
     parser.add_argument("--mesh-size", type=float, default=0.1)
     # Final PETSc simulation time, independent of GIF playback seconds.
