@@ -47,6 +47,17 @@ requested, **raw oriented algebraic-port powers** and their sampling
 conventions. All ranks participate in collective GetFEM work, while
 shared figures and data are written only on rank 0.
 
+.. important::
+
+   **Nonlinear mass matrices:** in SCRIMP 1.3.0 the primitive
+   ``h*p.Test_p`` with ``dt=True`` represents
+   :math:`\partial_t(hp)`, not automatically
+   :math:`h\partial_t p`. The proposed 1.3.1
+   ``dt_variables=("p",)`` option makes the latter explicit.
+   See :doc:`nonlinear_mass`. A Newton Jacobian consistent with
+   the assembled residual does not, alone, validate the
+   physical equations or the discrete energy balance.
+
 Port powers: raw signs, not universal energy balance
 ----------------------------------------------------
 

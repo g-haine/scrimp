@@ -10,6 +10,14 @@ First SCRIMP project with VS Code (v1.3.0)
    Windows/macOS, ARM64 and graphical multi-process MPI debugging
    remain unqualified.
 
+.. warning::
+
+   **Upcoming v1.3.1 patch:** for nonlinear partial time-mass
+   terms, explicit ``dt_variables=("p",)`` avoids the unwanted
+   ``p * d_t(h)`` term. The stable 1.3.0 image does
+   not contain this correction; affected user models must opt in.
+   See :doc:`nonlinear_mass` for the precise equations and caveats.
+
 What is on the user's computer?
 -------------------------------
 

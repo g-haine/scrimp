@@ -8,6 +8,23 @@ The main objective of a **structure-preserving discretization** in the port-Hami
 
 **See the website for more information and documentation: https://g-haine.github.io/scrimp/**
 
+## Important: preparation of v1.3.1 nonlinear time-mass correction
+
+**SCRIMP v1.3.0 is published. v1.3.1 is NOT released yet.**
+In v1.3.0, a nonlinear `dt=True` weak brick `h*p.Test_p`
+assembles the full product derivative `dt(h*p)`, including the
+physically spurious `p*dt(h)` contribution if the equation instead
+requires `h*dt(p)`. The proposed backward-compatible v1.3.1 patch
+adds the explicit selector `dt_variables=("p",)`; **existing
+unannotated nonlinear bricks keep their previous meaning**.
+Affected user models must explicitly opt in.
+
+See the [mathematical and migration guide](docs/source/nonlinear_mass.rst),
+[issue #34](https://github.com/g-haine/scrimp/issues/34),
+[draft PR #33](https://github.com/g-haine/scrimp/pull/33),
+and the [v1.3.1 acceptance plan](docs/V131_NONLINEAR_DT_RELEASE_GATE.md).
+The released v1.3.0 Git tag, Docker image and project ZIP are unchanged.
+
 ## Important: GWFL matrices are not NumPy matrices
 
 SCRIMP is a **Python** package, but the weak-form strings passed to

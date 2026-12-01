@@ -27,6 +27,7 @@ class Brick:
         position: str = "constitutive",
         explicit: bool = False,
         mesh_id: int = 0,
+        dt_variables=None,
     ):
         """_summary_
 
@@ -47,6 +48,10 @@ class Brick:
                 integrator is BDF2; it does not guarantee exact discrete
                 Hamiltonian balance. Defaults to False.
             mesh_id (int, optional): the id of the mesh where the form applies. Defaults to 0.
+            dt_variables (tuple[str], optional): for a nonlinear dt=True brick,
+                only these unknowns carry a time derivative. For example,
+                form="h*p.Test_p", dt_variables=("p",) means h*dt(p),
+                not dt(h*p). Omission preserves legacy primitive semantics.
         """
 
         self._name = name
@@ -61,6 +66,21 @@ class Brick:
         self._dt = dt
         self._position = position
         self._explicit = explicit
+        if dt_variables is not None:
+            if not dt or linear or explicit or position != "flow":
+                raise ValueError(
+                    "dt_variables requires a nonlinear implicit dt=True flow brick"
+                )
+            if isinstance(dt_variables, str):
+                raise TypeError("dt_variables must be a nonempty tuple/list of state names")
+            if not isinstance(dt_variables, (tuple, list)) or not dt_variables:
+                raise ValueError("dt_variables must be a nonempty tuple/list")
+            if (any(not isinstance(v, str) or not v.isidentifier()
+                    for v in dt_variables)
+                    or len(set(dt_variables)) != len(dt_variables)):
+                raise ValueError("Invalid or duplicate dt_variables")
+            dt_variables = tuple(dt_variables)
+        self._dt_variables = dt_variables
 
     def add_id_brick_to_list(self, id_brick: int):
         """This function adds a brick ID to the brick ID list.
@@ -135,6 +155,10 @@ class Brick:
         """
 
         return self._linear
+
+    def get_dt_variables(self):
+        """Selected time-differentiated unknowns, or None for legacy dt."""
+        return self._dt_variables
 
     def get_dt(self) -> bool:
         """This function returns the boolean that defines wether the matrices applied to time-derivative of a variable or not.

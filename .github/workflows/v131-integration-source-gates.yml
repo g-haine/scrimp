@@ -1,0 +1,30 @@
+name: SCRIMP v1.3.1 integration source regressions
+
+on:
+  push:
+    branches:
+      - fix/nonlinear-dt-partial-mass
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+jobs:
+  source-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install source-only numerical test dependencies
+        run: python -m pip install 'numpy>=1.24,<3'
+      - name: Verify nonlinear time mass and formerly stale v1.3.0 source guards
+        run: |
+          python tests/test_partial_dt_mass.py
+          python tests/test_v130_direct_linear_feedback.py
+          python tests/test_v130_rt_initial_values.py
+          python tests/test_v130_power_integration.py

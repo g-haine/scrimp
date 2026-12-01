@@ -90,10 +90,14 @@ class DAEBlocksTests(unittest.TestCase):
         source=(ROOT/"examples/heat_wave.py").read_text(encoding="utf-8")
         self.assertIn('init_step_ts_type="algebraic"',source)
         self.assertIn('hw.set_control("Boundary", "0.")',source)
+        # The canonical example now supports an optional gallery
+        # packet, while the original Gaussian remains the default.
         self.assertIn(
-            'hw.set_initial_value("p", "5.*np.exp(-25*((x-0.6)*(x-0.6)+y*y))")',
+            'T_initial = "5.*np.exp(-25*((x-0.6)*(x-0.6)+y*y))"',
             source,
         )
+        self.assertIn("p_initial = T_initial", source)
+        self.assertIn('hw.set_initial_value("p", p_initial)', source)
         self.assertGreater(5*np.exp(-4),0.09)
 
 

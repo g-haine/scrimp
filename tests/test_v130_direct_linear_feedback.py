@@ -18,6 +18,7 @@ import logging
 from pathlib import Path
 import re
 import unittest
+import numpy as np
 
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -40,6 +41,7 @@ class StubBrick:
     def get_name(self): return self.name
     def get_form(self): return self.form
     def get_regions(self): return self.regions
+    def get_assembly_regions(self): return self.regions
     def get_linear(self): return self.linear
     def get_dt(self): return self.dt
     def get_position(self): return self.position
@@ -66,7 +68,7 @@ def actual_dpHs_methods():
     ]
     assert len(helpers)==3 and len(methods)==3
     env={
-        "re":re, "logging":logging, "rank":1,
+        "re":re, "logging":logging, "rank":1, "np":np,
         "Brick":StubBrick,
         "_PRESCRIBED_CONTROL_SYMBOLS":frozenset({
             "t","x","y","z","sin","cos","exp",
@@ -125,6 +127,13 @@ class Recorder:
         self.domain=type("Domain",(),{"_int_method":["mock-mim"]})()
         self.linear_mass=True
         self.linear_stiffness=True
+        # The real DPHS initializes this in its constructor; this
+        # narrowly-scoped source-extracted mock bypasses __init__.
+        self._internal_interface_compiler=None
+
+    def _compile_internal_interfaces_if_needed(self):
+        # No conforming internal interfaces are present in this mock.
+        return None
 
 
 class DirectLinearControlTests(unittest.TestCase):
@@ -146,12 +155,13 @@ class DirectLinearControlTests(unittest.TestCase):
     def test_only_bare_known_model_symbols_are_exactly_linear(self):
         helper=self.methods["_control_expression_is_direct_linear_feedback"]
         vars={"Y_w","Y_T","p"}
-        for text in ("Y_w","+Y_T","-Y_T"," - Y_w ","p"):
+        for text in ("Y_w","+Y_T","-Y_T"," - Y_w ","p",
+                     "2*Y_w","-0.5*Y_w","2.5e-3*Y_T"):
             with self.subTest(text=text):
                 self.assertTrue(helper(text,vars))
         for text in (
             "Y_w*Y_w","Y_w*Y_T","Y_w+Y_T",
-            "2*Y_w","sin(Y_w)","Y_w(t)","-macro",
+            "sin(Y_w)","Y_w(t)","-macro",
             "0.","sin(t)","Y_w+1.","(Y_w)","Y_w/2",
             "Y_T**2","Y_w, Y_T","",
         ):

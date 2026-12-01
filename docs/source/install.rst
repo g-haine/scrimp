@@ -26,6 +26,17 @@ user.
    <https://github.com/g-haine/scrimp/releases/tag/v1.3.0>`_.
    Windows/macOS/ARM64 remain best-effort.
 
+.. warning::
+
+   **Nonlinear time-mass correctness (proposed v1.3.1 patch,
+   not yet released):** unannotated nonlinear ``dt=True``
+   expressions such as ``h*p.Test_p`` differentiate the full
+   product, not automatically only momentum. For the physical
+   time-mass term ``h * d_t(p)``, use
+   ``dt_variables=("p",)`` with the corrected branch/release.
+   This option does not silently alter preexisting user bricks.
+   See :doc:`nonlinear_mass`, issue #34 and draft PR #33.
+
 Default: precompiled Docker and standalone project
 --------------------------------------------------
 

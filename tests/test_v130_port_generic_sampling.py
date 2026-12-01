@@ -80,7 +80,8 @@ class GenericPortSamplingTests(unittest.TestCase):
         cls=source_port_class()
         for name,value in (
             ("get_algebraic",True),("get_substituted",False),
-            ("get_region",None),("get_kind","scalar-field"),
+            ("get_region",None),("get_assembly_region",None),
+            ("get_kind","scalar-field"),
             ("get_flow","flow"),("get_effort","effort"),
             ("get_mesh_id",0),("get_name","synthetic-port"),
         ):
@@ -186,10 +187,10 @@ class GenericPortSamplingTests(unittest.TestCase):
 
     def test_original_dphs_dispatch_uses_sampling_not_embedded_cn(self):
         source=(ROOT/"scrimp"/"dphs.py").read_text(encoding="utf-8")
-        self.assertIn(
-            'sampling = "cn_step" if ts_type == "cn" else "instantaneous"',
-            source
-        )
+        # The production selector checks real accepted steps and
+        # saved-state clocks, not only ts_type == cn.
+        self.assertIn("sampling = select_port_power_sampling(",source)
+        self.assertIn('accepted_steps=getattr(self,"last_ts_steps",None)',source)
         self.assertIn(
             "port.compute(\n                self.solution, self.gf_model, self.domain, sampling=sampling",
             source

@@ -236,7 +236,7 @@ def build_system(gamma, mesh, final_time, save_dt, max_step,
         # Left-hand-side mass matrices (including the h-dependent one).
         S.Brick("M_h", "h * Test_h", [REGION_DOMAIN], dt=True, position="flow"),
         S.Brick("M_p[h]", "h * p . Test_p", [REGION_DOMAIN],
-                dt=True, linear=False, position="flow"),
+                dt=True, linear=False, dt_variables=("p",), position="flow"),
         # Rotational interconnection and nonlinear constitutive relations.
         S.Brick("G[h,p]", "h * (Gyro(p) * e_p) . Test_p", [REGION_DOMAIN],
                 linear=False, position="effort"),

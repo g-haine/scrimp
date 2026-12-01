@@ -40,10 +40,13 @@ def _build_original(mesh):
     spec.loader.exec_module(module)
     original_domain = S.Domain
 
-    def domain(name, options):
+    def domain(name, options, **kwargs):
+        # The canonical v1.3.0 example supplies its output-directory
+        # keyword to Domain. Retain the original geometry and output
+        # ownership; alter only the test mesh resolution.
         if name == "Rectangle":
             options = {**options, "h": mesh}
-        return original_domain(name, options)
+        return original_domain(name, options, **kwargs)
 
     def no_run(self):
         return None

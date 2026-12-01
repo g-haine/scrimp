@@ -30,6 +30,7 @@ from scrimp.utils.matrix_memory import (
     alias_readonly_linear_tangent, add_mass_hessian_fd_reused,
 )
 from scrimp.utils.phase_memory_audit import PhaseMemoryAudit
+from scrimp.utils.partial_mass import time_column_mask, project_time_direction, retain_time_columns
 from scrimp.utils.power_integration import integrate_port_power
 from scrimp.utils.power_sampling import select_port_power_sampling
 from scrimp.utils.example_output import output_root, output_folder, output_file
@@ -1773,6 +1774,30 @@ class DPHS:
             return
         self._freeze_explicit_rhs(ts.getTime(), ts.getSolution())
 
+    def _selective_dt_mass_bricks(self):
+        """Return all nonlinear dt bricks if some use partial time derivatives."""
+        bricks = [
+            brick for brick in self.bricks.values()
+            if brick.get_dt() and not brick.get_linear()
+        ]
+        return bricks if any(
+            brick.get_dt_variables() is not None for brick in bricks
+        ) else []
+
+    def _assemble_single_nl_mass_tangent(self, brick, target):
+        """Assemble GetFEM's full DQ for just one nonlinear dt brick."""
+        brick.enable_id_bricks(self.gf_model)
+        try:
+            self.gf_model.assembly(option="build_matrix")
+            convert_gmm_to_petsc(
+                self.gf_model.tangent_matrix(), target,
+                profiler=self.profiler,
+                profile_label=f"{self._profile_phase}.bridge.nl_mass.single",
+                distributed_coo_eligible=True,
+            )
+        finally:
+            brick.disable_id_bricks(self.gf_model)
+
     def assemble_nl_mass(self):
         """This function performs the assembly of the bricks dt=True and linear=False and set the PETSc.Mat attribute `nl_mass`"""
 
@@ -1781,25 +1806,61 @@ class DPHS:
             # accidentally change that read-only matrix via zeroEntries.
             return
 
-        for _, brick in self.bricks.items():
-            # Enable the bricks that are dynamical and non-linear
-            if brick.get_dt() and not brick.get_linear():
-                brick.enable_id_bricks(self.gf_model)
-
-        _mpi_trace("nl_mass: before GetFEM build_matrix")
-        with self.profiler.measure(f"{self._profile_phase}.getfem.nl_mass"):
-            self.gf_model.assembly(option="build_matrix")
-        _mpi_trace("nl_mass: before GetFEM -> PETSc conversion")
-        with self.profiler.measure(f"{self._profile_phase}.bridge.nl_mass"):
-            convert_gmm_to_petsc(
-                self.gf_model.tangent_matrix(),
-                self.nl_mass,
-                profiler=self.profiler,
-                profile_label=f"{self._profile_phase}.bridge.nl_mass",
-                distributed_coo_eligible=True,
+        selective = self._selective_dt_mass_bricks()
+        if selective:
+            # GetFEM differentiates Q(z) with respect to ALL variables.
+            # The physical nonlinear mass is the sum of DQ_b(z) P_b.
+            # Each brick can specify a different variable selector P_b.
+            scratch = getattr(self, "_partial_mass_tangent_workspace", None)
+            if scratch is None:
+                scratch = self.nl_mass.duplicate(copy=True)
+                self._partial_mass_tangent_workspace = scratch
+            structure = PETSc.Mat.Structure.DIFFERENT_NONZERO_PATTERN
+            self.nl_mass.setOption(
+                PETSc.Mat.Option.NEW_NONZERO_ALLOCATION_ERR, False
             )
-        _mpi_trace("nl_mass: PETSc matrix assembled")
-        _mpi_trace("nl_mass: before PETSc copy/AXPY")
+            try:
+                self.nl_mass.zeroEntries()
+                for brick in selective:
+                    self._assemble_single_nl_mass_tangent(brick, scratch)
+                    names = brick.get_dt_variables()
+                    if names is not None:
+                        if any(name not in self.states for name in names):
+                            raise ValueError(
+                                f"dt_variables must name dynamic states: {names}"
+                            )
+                        mask = time_column_mask(
+                            self.gf_model, names, self.gf_model.nbdof()
+                        )
+                        retain_time_columns(scratch, mask)
+                    self.nl_mass.axpy(1., scratch, structure=structure)
+                self.nl_mass.assemble()
+            finally:
+                self.disable_all_bricks()
+                self.nl_mass.setOption(
+                    PETSc.Mat.Option.NEW_NONZERO_ALLOCATION_ERR, True
+                )
+        else:
+            # Preserve the v1.3.0 unannotated primitive semantics.
+            for _, brick in self.bricks.items():
+                # Enable the bricks that are dynamical and non-linear
+                if brick.get_dt() and not brick.get_linear():
+                    brick.enable_id_bricks(self.gf_model)
+    
+            _mpi_trace("nl_mass: before GetFEM build_matrix")
+            with self.profiler.measure(f"{self._profile_phase}.getfem.nl_mass"):
+                self.gf_model.assembly(option="build_matrix")
+            _mpi_trace("nl_mass: before GetFEM -> PETSc conversion")
+            with self.profiler.measure(f"{self._profile_phase}.bridge.nl_mass"):
+                convert_gmm_to_petsc(
+                    self.gf_model.tangent_matrix(),
+                    self.nl_mass,
+                    profiler=self.profiler,
+                    profile_label=f"{self._profile_phase}.bridge.nl_mass",
+                    distributed_coo_eligible=True,
+                )
+            _mpi_trace("nl_mass: PETSc matrix assembled")
+            _mpi_trace("nl_mass: before PETSc copy/AXPY")
         # Keep the allocated PETSc Mat alive throughout TS/Newton iterations.
         # Reassigning self.tangent_mass = self.mass.copy() at every residual
         # evaluation creates many temporary MPIAIJ matrices. In a 2-rank
@@ -2092,6 +2153,81 @@ class DPHS:
             F.axpy(-1, self._explicit_rhs)
         _mpi_trace("IFunction: residual completed")
 
+    def _add_selective_nonlinear_mass_hessian_fd(self, t, z, zd, P):
+        """Differentiate the selected mass action without spurious dt terms.
+
+        For each GetFEM primitive Q_b, the physical mass is
+        M_b = DQ_b P_b, with P_b projecting onto the chosen time
+        variables. Hence its Newton correction is
+        D2Q_b(z)[., P_b zd]. Schwarz symmetry allows central
+        differences of the FULL tangent DQ_b along P_b zd.
+        Do NOT mask the Hessian correction's output columns.
+        """
+        bricks = self._selective_dt_mass_bricks()
+        if not bricks:
+            return
+
+        work = getattr(self, "_partial_mass_hessian_workspace", None)
+        if work is None:
+            work = (
+                self.nl_mass.duplicate(copy=True),
+                self.nl_mass.duplicate(copy=True),
+            )
+            self._partial_mass_hessian_workspace = work
+        plus, minus = work
+        structure = PETSc.Mat.Structure.DIFFERENT_NONZERO_PATTERN
+        eta0 = float(os.environ.get(
+            "SCRIMP_NONLINEAR_MASS_FD_EPSILON", "1e-4"
+        ))
+        if not np.isfinite(eta0) or eta0 <= 0:
+            raise ValueError("SCRIMP_NONLINEAR_MASS_FD_EPSILON must be > 0")
+        try:
+            for brick in bricks:
+                names = brick.get_dt_variables()
+                if names is None:
+                    direction = zd.copy()
+                else:
+                    if any(name not in self.states for name in names):
+                        raise ValueError(
+                            f"dt_variables must name dynamic states: {names}"
+                        )
+                    mask = time_column_mask(
+                        self.gf_model, names, self.gf_model.nbdof()
+                    )
+                    direction = project_time_direction(zd, mask)
+                try:
+                    dnorm, znorm = float(direction.norm()), float(z.norm())
+                    if not np.isfinite(dnorm) or not np.isfinite(znorm):
+                        raise FloatingPointError("Nonfinite selective mass FD direction")
+                    if dnorm == 0:
+                        continue
+                    eta = eta0 * min(
+                        1., max(1., znorm) / max(1., dnorm)
+                    )
+                    z_plus = z.copy()
+                    z_minus = z.copy()
+                    try:
+                        z_plus.axpy(eta, direction)
+                        z_minus.axpy(-eta, direction)
+                        self._sync_lumped_trial_state(t, z_plus)
+                        self._assemble_single_nl_mass_tangent(brick, plus)
+                        self._sync_lumped_trial_state(t, z_minus)
+                        self._assemble_single_nl_mass_tangent(brick, minus)
+                        plus.axpy(-1., minus, structure=structure)
+                        plus.scale(0.5 / eta)
+                        P.axpy(1., plus, structure=structure)
+                    finally:
+                        z_plus.destroy()
+                        z_minus.destroy()
+                finally:
+                    direction.destroy()
+            P.assemble()
+        finally:
+            # All Newton callbacks must resume from the unperturbed
+            # physical state; restore the selected mass too.
+            self._sync_lumped_trial_state(t, z)
+            self.assemble_nl_mass()
+
     def _add_nonlinear_mass_hessian_fd(self, t, z, zd, P):
         """Add (D_z M(z)[.] ) zd to PETSc's implicit Jacobian.
 
@@ -2106,6 +2242,9 @@ class DPHS:
         remains available for compatibility comparisons.
         """
         if self.linear_mass or zd.norm() == 0:
+            return
+        if self._selective_dt_mass_bricks():
+            self._add_selective_nonlinear_mass_hessian_fd(t, z, zd, P)
             return
 
         eta = float(os.environ.get(
