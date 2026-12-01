@@ -38,7 +38,7 @@ assert str(path).startswith("/work/scrimp/"), (
 )
 ' 2>&1 | tee "$out/import.log"
 
-python3 tests/test_partial_dt_mass.py 2>&1 | tee "$out/host-unit.log"
+"${run[@]}" python tests/test_partial_dt_mass.py 2>&1 | tee "$out/host-unit.log"
 
 for ranks in 1 2; do
   echo "=== Native GetFEM/PETSc partial-mass test: MPI=$ranks ==="
