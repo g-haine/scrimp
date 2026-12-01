@@ -67,8 +67,18 @@ limits and example, and issue #34 for the native evidence.
   reduced by ≈546× open / ≈1310× closed**, with exactly matched
   physical models except the nonlinear temporal mass selector;
   analogous improvements for dt=.005.
-- **Spatial-refinement gate h=.25→.20 is pending.**
-  Numerical evidence must be updated after qualification.
+- **Spatial robustness h=.25→.20 completed**, on the genuine
+  viscous rotating boundary-controlled LHMNC model, CN dt=.01,
+  T=12, open/closed MPI1, with 1,200 accepted steps per case.
+  Max energy residual open **1.1505e-7→1.0798e-7** and
+  closed **1.8120e-6→1.8401e-6**; the corrected very-small
+  accounting defect is retained. The final closed-loop mean
+  level changes by only **2.45e-5**.
+  **Caveat:** the local/transient kinetics remain spatially
+  sensitive (−15.86% at t=.97, final closed K −5.90%);
+  this test does *not* prove spatial convergence of velocities,
+  viscosity or a numerical convergence order. See
+  `docs/V131_SPATIAL_QUALIFICATION_20261201.md` and #34.
 
 These tests support the specific correction, **not** a general
 theorem of exact discrete energy conservation, physically pointwise
