@@ -92,6 +92,61 @@ jobs:
               assert c['image']=='scrimp-mpi:1.3.1-rc1',c
               print('PASS_V131_CANDIDATE_STANDALONE_PROJECT_IMAGE_PIN')
           PY
+      - name: Genuine image-internal Saint-Venant BDF2 physical solve in MPI1/MPI2
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/physical_1 artifacts/physical_2
+          for ranks in 1 2; do
+            docker run --rm \
+              --user "$(id -u):$(id -g)" \
+              -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+              -e OMP_NUM_THREADS=1 \
+              -e SCRIMP_GETFEM_MATRIX_MODE=distributed \
+              -e SCRIMP_GETFEM_BRIDGE_DISTRIBUTED=coo \
+              -e SCRIMP_MATRIX_MEMORY_MODE=compact \
+              -v "$PWD/artifacts:/artifacts" \
+              scrimp-mpi:1.3.1-rc1 \
+              mpiexec --oversubscribe --bind-to none -n "$ranks" \
+              python sandbox/probe_v130_issue28_shallow_short_physical.py \
+                 --out "/artifacts/physical_${ranks}" \
+                 --dt 0.0001 --final-time 0.0003 \
+              2>&1 | tee "artifacts/physical_${ranks}.log"
+            grep -q 'PASS_SHORT_PHYSICAL_TIME_GATE' "artifacts/physical_${ranks}.log"
+            test -s "artifacts/physical_${ranks}/shallow_short_physical.json"
+          done
+          echo PASS_V131_IMAGE_INTERNAL_REAL_SWE_BDF2_MPI1_MPI2 | tee -a artifacts/summary.txt
+      - name: Extract candidate ZIP and execute genuine starter on host mount
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/starter
+          python - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+          z='dist/scrimp-project-template-v1.3.1-candidate.zip'
+          with ZipFile(z) as archive:
+              assert archive.testzip() is None
+              for name in archive.namelist():
+                  assert not name.startswith('/') and '..' not in Path(name).parts
+              archive.extractall('artifacts/starter')
+          PY
+          project="$PWD/artifacts/starter/scrimp-project"
+          test -f "$project/simulations/first_simulation.py"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+            -v "$project:/work:rw" -w /work \
+            scrimp-mpi:1.3.1-rc1 \
+            python simulations/first_simulation.py \
+            2>&1 | tee artifacts/starter-oscillator.log
+          test -s "$project/outputs/oscillator.csv"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+            -v "$project:/work:rw" -w /work \
+            scrimp-mpi:1.3.1-rc1 \
+            mpiexec --oversubscribe --bind-to none -n 2 \
+            python simulations/mpi_check.py \
+            2>&1 | tee artifacts/starter-mpi2.log
+          grep -q 'PASS: MPI startup and SCRIMP import' artifacts/starter-mpi2.log
+          echo PASS_V131_CANDIDATE_STANDALONE_USER_PROJECT | tee -a artifacts/summary.txt
       - name: Archive candidate evidence (NOT public release)
         if: always()
         uses: actions/upload-artifact@v4
