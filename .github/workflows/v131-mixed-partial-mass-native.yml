@@ -1,0 +1,32 @@
+name: SCRIMP v1.3.1 — two nonlinear mass selectors, native MPI
+
+on:
+  push:
+    branches:
+      - fix/nonlinear-dt-partial-mass
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+jobs:
+  mixed-nonlinear-mass:
+    name: GetFEM/PETSc independent dt selectors MPI1/MPI2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pull numerical 1.3.0 dependency image
+        run: docker pull ghcr.io/g-haine/scrimp:1.3.0
+      - name: Actual PETSc residual and Jacobian with distinct nonlinear selectors
+        run: bash scripts/run-partial-dt-mass-mixed-native.sh
+      - name: Archive native MPI1/2 logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v131-mixed-mass-native
+          path: sandbox/outputs/partial-mass-mixed-*/
+          if-no-files-found: warn
+          retention-days: 14
