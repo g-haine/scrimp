@@ -651,8 +651,9 @@ def sloshing_tank(
         init_step=(initialization=="pseudo"),
     )
     if initialization=="pseudo":
-        options["init_step_ts_type"]="pseudo"
-        options["init_step_dt"]=float(time_step)**2
+        options.update(
+            init_step_ts_type="pseudo", init_step_dt=float(time_step)**2
+        )
     # BDF2 has a formally second-order implicit multistep rule.
     if time_scheme == "bdf":
         options["ts_bdf_order"] = 2
