@@ -1,0 +1,58 @@
+# SCRIMP - Simulation and ContRol of Interactions in Multi-Physics
+#
+# Copyright (C) 2015-2026 ISAE-SUPAERO -- GNU GPLv3
+#
+# See the LICENSE file for license information.
+#
+# github: https://github.com/g-haine/scrimp
+
+"""Native validation of the opt-in algebraic rest DAE initialization."""
+
+import sys
+from pathlib import Path
+import numpy as np
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"sandbox"))
+from sloshing_tank import sloshing_tank, extract_series
+
+
+def main():
+    from petsc4py import PETSc
+    tank=sloshing_tank(
+        walls="closed",initialization="algebraic_rest",
+        mesh_size=.25,time_step=.01,save_step=.01,final_time=.02,
+        time_scheme="cn",
+    )
+    report=tank.sloshing_algebraic_rest_report
+    assert report["kkt_residual_l2"] < 1e-10
+    assert report["wall_acceleration_residual"] < 1e-10
+    z0=np.asarray(tank.solution["z"][0],dtype=float)
+    z=tank.tangent_stiffness.createVecRight()
+    zd=z.duplicate()
+    residual=tank.F.duplicate()
+    try:
+        lo,hi=z.getOwnershipRange()
+        if hi>lo:
+            z.setValues(np.arange(lo,hi,dtype=PETSc.IntType),z0[lo:hi])
+        z.assemble()
+        zd.set(0.)
+        j,n=tank.gf_model.interval_of_variable("alpha_2")
+        qdot=np.asarray(report["alpha_2_dot"],dtype=float)
+        assert len(qdot)==n
+        zd.setValues(np.arange(j,j+n,dtype=PETSc.IntType),qdot)
+        zd.assemble()
+        tank.IFunction(None,float(tank.solution["t"][0]),z,zd,residual)
+        native=float(residual.norm())
+        print(f"Native initial IFunction residual: {native:.12e}")
+        assert native<1e-8, native
+    finally:
+        z.destroy()
+        zd.destroy()
+        residual.destroy()
+    extract_series(tank,samples=31)
+    assert tank.sloshing_metrics["wall_velocity_max"]<1e-8
+    print("PASS_SLOSHING_CLOSED_WALL_ALGEBRAIC_REST_DAE",flush=True)
+
+
+if __name__=="__main__":
+    main()

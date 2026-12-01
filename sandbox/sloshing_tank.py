@@ -173,6 +173,111 @@ def closed_wall_bricks(scrimp_module: Any) -> list[Any]:
     return bricks
 
 
+
+def initialize_closed_rest_state_algebraically(tank: Any) -> dict[str, Any]:
+    """Research-only high-index DAE initial projection for THIS rest datum.
+
+    At t=0, q=alpha_2=0, P=D=0, F_ext=0. Prescribe exact algebraic
+    co-energies and solve the differentiated wall constraints for the
+    reaction multipliers Y_L,Y_R. Never change differential state data.
+    This is NOT a generic nonlinear DAE initial-condition projector.
+    """
+    import getfem as gf
+
+    model = tank.gf_model
+    a = real_array(model.variable("alpha_h"), "a0").ravel().copy()
+    q = real_array(model.variable("alpha_2"), "q0").ravel().copy()
+    p = real_array(model.variable("P"), "P0").ravel()
+    d = real_array(model.variable("D"), "D0").ravel()
+    if (np.max(np.abs(q)) > 1e-13 or abs(p[0]) > 1e-13
+            or abs(d[0]) > 1e-13):
+        raise ValueError("algebraic_rest requires q0=P0=D0=0")
+    if len(model.variable("e_h")) != len(a) or len(model.variable("e_u")) != len(q):
+        raise ValueError("Co-energies must share the CG2/CG1 state spaces")
+    model.set_variable("v", np.array([0.]))
+    model.set_variable("e_h", DENSITY*GRAVITY/TANK_WIDTH*a)
+    model.set_variable("e_u", np.zeros_like(q))
+    model.set_variable("e_P", np.array([0.]))
+    model.set_variable("e_D", np.array([0.]))
+
+    # Obtain actual GetFEM CG1 DOF positions. No numbering assumption.
+    mfq = tank.ports["alpha_2"].get_fem()
+    mfa = tank.ports["alpha_h"].get_fem()
+    nodes = real_array(mfq.basic_dof_nodes(), "CG1 coordinates").ravel()
+    if len(nodes) != len(q):
+        raise ValueError("CG1 coordinate mismatch")
+    order = np.argsort(nodes)
+    x = nodes[order]
+    if (len(x) < 3 or np.any(np.diff(x) <= 0)
+            or not np.isclose(x[0], 0, atol=1e-12)
+            or not np.isclose(x[-1], TANK_LENGTH, atol=1e-12)):
+        raise ValueError("Expected distinct CG1 interval nodes")
+    mids = (x[1:]+x[:-1])/2
+    # Interpolate the actual *projected* initial CG2 section field.
+    samples = real_array(
+        gf.compute_interpolate_on(mfa, a, np.r_[x, mids][None, :]),
+        "initial CG2 section"
+    ).ravel()
+    endpoint, midpoint = samples[:len(x)], samples[len(x):]
+
+    n=len(x)
+    M=np.zeros((n,n))
+    f=np.zeros(n)
+    m=np.zeros(n)
+    gx,gw=np.polynomial.legendre.leggauss(5)
+    xi=(gx+1)/2
+    shape=np.stack((1-xi,xi),axis=1)
+    for k,dx in enumerate(np.diff(x)):
+        l,mid,r=endpoint[k],midpoint[k],endpoint[k+1]
+        area=(2*xi**2-3*xi+1)*l+(-4*xi**2+4*xi)*mid+(2*xi**2-xi)*r
+        area_x=((4*xi-3)*l+(4-8*xi)*mid+(4*xi-1)*r)/dx
+        if np.min(area)<=0:
+            raise ValueError("Nonpositive initial section")
+        weights=.5*dx*gw*area
+        M[k:k+2,k:k+2]+=np.einsum("q,qi,qj->ij",weights,shape,shape)
+        m[k:k+2]+=np.einsum("q,qi->i",weights,shape)
+        f[k:k+2]-=np.einsum(
+            "q,qi->i",weights*(DENSITY*GRAVITY/TANK_WIDTH)*area_x,shape
+        )
+
+    # Weak q momentum: M qdot = f + B*Y. Differentiate wall velocities
+    # u_wall=q_wall/rho-v=0 AND Mt*v+integral(a*q)=P, Pdot(0)=0:
+    # qdot_wall/rho + integral(a*qdot)/Mt = 0.
+    B=np.zeros((n,2))
+    B[0,0]=B[-1,1]=1.
+    C=np.tile(m/TANK_MASS,(2,1))
+    C[0,0]+=1/DENSITY
+    C[1,-1]+=1/DENSITY
+    K=np.block([[M,-B],[C,np.zeros((2,2))]])
+    rhs=np.r_[f,0.,0.]
+    sol=np.linalg.solve(K,rhs)
+    qdot_sorted,Y=sol[:n],sol[n:]
+    residual=float(np.linalg.norm(K@sol-rhs))
+    if not np.isfinite(residual) or residual>1e-9:
+        raise ArithmeticError("Algebraic acceleration KKT residual: "+str(residual))
+    qdot=np.empty(n)
+    qdot[order]=qdot_sorted
+    vdot=-float(m@qdot_sorted)/TANK_MASS
+    for j,suffix in enumerate(("L","R")):
+        for variable,value in ((f"U_{suffix}",0.),(f"Y_{suffix}",Y[j])):
+            if len(model.variable(variable))!=1:
+                raise ValueError(f"{variable} must have exactly one wall DOF")
+            model.set_variable(variable,np.array([value]))
+    return dict(
+        strategy="algebraic_rest", no_pseudo_time=True,
+        wall_reactions=Y.copy(), alpha_2_dot=qdot.copy(),
+        tank_acceleration=vdot, kkt_residual_l2=residual,
+        wall_acceleration_residual=float(max(
+            abs(qdot_sorted[0]/DENSITY-vdot),
+            abs(qdot_sorted[-1]/DENSITY-vdot),
+        )),
+        initial_differential_coefficients={
+            name:real_array(model.variable(name),name).copy()
+            for name in ("alpha_h","alpha_2","P","D")
+        },
+    )
+
+
 @dataclass
 class TankSeries:
     """The actual saved PDE/ODE trajectory, converted into portable arrays.
@@ -313,6 +418,7 @@ def sloshing_tank(
     adaptive: bool = False,
     time_scheme: str = "cn",
     walls: str = "open",
+    initialization: str = "pseudo",
 ):
     """Solve the original-variable 1-D fluid PDE + translating-tank ODE.
 
@@ -346,6 +452,10 @@ def sloshing_tank(
         raise ValueError("time_scheme must be 'cn' or 'bdf'")
     if walls not in ("open", "closed"):
         raise ValueError("walls must be 'open' or 'closed'")
+    if initialization not in ("pseudo","algebraic_rest"):
+        raise ValueError("initialization must be pseudo or algebraic_rest")
+    if initialization == "algebraic_rest" and walls != "closed":
+        raise ValueError("algebraic_rest is for closed walls only")
 
     # This suppresses GetFEM's Python-level trace verbosity, not C++ logs.
     gf.util_trace_level(0)
@@ -513,6 +623,10 @@ def sloshing_tank(
     tank.set_initial_value("D", 0.0)
     # Algebraic guess consistent with P=0 and alpha_2=0 initially.
     tank.gf_model.set_variable("v", np.asarray([0.0]))
+    algebraic_report = (
+        initialize_closed_rest_state_algebraically(tank)
+        if initialization == "algebraic_rest" else None
+    )
 
     # PETSc TS integrates the differential-algebraic coupled system.
     options = dict(
@@ -534,11 +648,11 @@ def sloshing_tank(
         # historical "pseudo" initializer is explicitly selected here;
         # it performs a tiny compatible PETSc TS step and may slightly
         # modify the nominal differential initial coefficients.
-        init_step=True,
-        init_step_ts_type="pseudo",
-        # Keep pseudo-initialization much shorter than the physical step.
-        init_step_dt=float(time_step)**2,
+        init_step=(initialization=="pseudo"),
     )
+    if initialization=="pseudo":
+        options["init_step_ts_type"]="pseudo"
+        options["init_step_dt"]=float(time_step)**2
     # BDF2 has a formally second-order implicit multistep rule.
     if time_scheme == "bdf":
         options["ts_bdf_order"] = 2
@@ -549,6 +663,20 @@ def sloshing_tank(
 
     # Compute actual FEM/ODE states. If PETSc fails, do NOT render fake data.
     tank.solve()
+    if algebraic_report is not None:
+        initial = real_array(tank.solution["z"][0], "initial full FE state")
+        for name,expected in algebraic_report["initial_differential_coefficients"].items():
+            i,count=tank.gf_model.interval_of_variable(name)
+            if not np.array_equal(initial[i:i+count],expected):
+                raise AssertionError(f"Initial state {name} changed")
+        tank.sloshing_algebraic_rest_report=algebraic_report
+        print(
+            f"algebraic_rest KKT residual: {algebraic_report['kkt_residual_l2']:.9e}; "
+            f"tank_acceleration: {algebraic_report['tank_acceleration']:.9e}; "
+            f"wall_acceleration_residual: "
+            f"{algebraic_report['wall_acceleration_residual']:.9e}",
+            flush=True,
+        )
 
     # The Hamiltonian terms are evaluated FROM real GetFEM FE solutions.
     tank.hamiltonian.set_name("Physical fluid + translating tank Hamiltonian")
@@ -610,6 +738,7 @@ def sloshing_tank(
         mesh_size=float(mesh_size), requested_final_time=float(final_time),
         last_saved_time=float(times[-1]), time_step=float(time_step),
         time_scheme=time_scheme, adaptive=bool(adaptive),
+        initialization=initialization,
         mass_error=float(np.max(np.abs(fluid_mass-fluid_mass[0]))),
         constraint_error=float(np.max(np.abs(constraint))),
         impulse_exact_error=impulse_error,
@@ -1081,6 +1210,11 @@ def main(argv: list[str] | None = None) -> None:
         help="Open (historical unconstrained) or closed (zero relative wall velocity)",
     )
     # Explicit opt-in adaptation; default is reproducible fixed time steps.
+    parser.add_argument(
+        "--initialization", choices=("pseudo","algebraic_rest"),
+        default="pseudo",
+        help="Default pseudo time step or research-only exact-rest algebraic DAE",
+    )
     parser.add_argument("--adaptive", action="store_true")
     # Number of tank-relative GetFEM interpolation samples per snapshot.
     parser.add_argument("--samples", type=int, default=121)
@@ -1119,7 +1253,8 @@ def main(argv: list[str] | None = None) -> None:
                              final_time=args.final_time,
                              time_step=args.time_step, save_step=args.save_step,
                              adaptive=args.adaptive, time_scheme=args.scheme,
-                             walls=args.walls)
+                             walls=args.walls,
+                             initialization=args.initialization)
         # Interpolate real FE snapshots, including the wall velocity traces.
         data = extract_series(tank, samples=args.samples)
         args.output_dir.mkdir(parents=True, exist_ok=True)
