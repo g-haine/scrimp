@@ -460,9 +460,9 @@ def sloshing_tank(
         dt=float(time_step),
         dt_save=float(save_step),
         # This model has a NONLINEAR mass and an algebraic lumped port.
-        # The default v1.3.1 initializer is the linear-only \"algebraic\"
+        # The default v1.3.1 initializer is the linear-only "algebraic"
         # projector, which deliberately rejects this system. The native
-        # historical \"pseudo\" initializer is explicitly selected here;
+        # historical "pseudo" initializer is explicitly selected here;
         # it performs a tiny compatible PETSc TS step and may slightly
         # modify the nominal differential initial coefficients.
         init_step=True,
