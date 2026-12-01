@@ -459,8 +459,16 @@ def sloshing_tank(
         t_f=float(final_time),
         dt=float(time_step),
         dt_save=float(save_step),
-        # Let SCRIMP 1.3.1 initialize the initial nonlinear algebraic DAE.
+        # This model has a NONLINEAR mass and an algebraic lumped port.
+        # The default v1.3.1 initializer is the linear-only \"algebraic\"
+        # projector, which deliberately rejects this system. The native
+        # historical \"pseudo\" initializer is explicitly selected here;
+        # it performs a tiny compatible PETSc TS step and may slightly
+        # modify the nominal differential initial coefficients.
         init_step=True,
+        init_step_ts_type="pseudo",
+        # Keep pseudo-initialization much shorter than the physical step.
+        init_step_dt=float(time_step)**2,
     )
     # BDF2 has a formally second-order implicit multistep rule.
     if time_scheme == "bdf":
