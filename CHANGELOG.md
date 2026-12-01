@@ -35,10 +35,20 @@ Changes to SCRIMP are recorded here. See also the
   parameters matched. A finer time step `dt=.005` yields
   further improvements. **No exact power-balance or
   asymptotic stabilisation claim is made**.
-- **Release-blocking:** separate spatial experiment `h=.25→.20`,
-  remaining CI regressions, docs/wheel/version audit and fresh
-  Docker image qualification are pending. Keep the 1.3.0
-  release immutable and avoid advertising 1.3.1 before publication.
+- **Spatial robustness now verified (bounded, not a convergence
+  claim):** actual viscous rotating 2D boundary-controlled LHMNC
+  CN T=12 MPI1, `h=.25→.20`, exact same driver/commands,
+  open/closed. All four cases 1200 accepted steps, no rejection.
+  Maximum corrected energy accounting defect stayed about
+  `1.1e-7` open, `1.8e-6` closed, with accurate mean-level
+  regulation. Local kinetic sensitivity remains important:
+  **−15.86% at t=.97** and **−5.90% closed at T=12**;
+  do not infer spatial convergence of velocity/dissipation.
+  See `docs/V131_SPATIAL_QUALIFICATION_20261201.md`.
+- **Release-blocking:** resolve merge conflicts with the published
+  1.3.0 master branch, qualify integration CI, docs/wheel/version
+  metadata and fresh 1.3.1 Docker candidate. Keep the 1.3.0
+  release immutable and do not advertise 1.3.1 before publication.
   See `docs/V131_NONLINEAR_DT_RELEASE_GATE.md` and
   `docs/V131_RELEASE_NOTES_DRAFT.md`.
 
