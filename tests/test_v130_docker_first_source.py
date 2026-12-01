@@ -38,9 +38,12 @@ def setup_version() -> str:
 class DockerFirstReleaseSourceTests(unittest.TestCase):
     def test_versions_are_consistent_before_build(self):
         conf = (ROOT / "docs/source/conf.py").read_text(encoding="utf-8")
-        self.assertEqual(setup_version(), "1.3.0")
-        self.assertRegex(conf, r"(?m)^version = '1\.3\.0'$")
-        self.assertRegex(conf, r"(?m)^release = '1\.3\.0'$")
+        # This branch qualifies the proposed v1.3.1 package metadata.
+        # The 1.3.0 stable Docker digest and distribution guarantees
+        # are independently tested below and remain immutable.
+        self.assertEqual(setup_version(), "1.3.1")
+        self.assertRegex(conf, r"(?m)^version = '1\.3\.1'$")
+        self.assertRegex(conf, r"(?m)^release = '1\.3\.1'$")
 
     def test_docker_is_default_and_conda_is_alternative(self):
         for relative in ("README.md", "docs/source/install.rst"):
