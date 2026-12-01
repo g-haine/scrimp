@@ -80,7 +80,8 @@ class GenericPortSamplingTests(unittest.TestCase):
         cls=source_port_class()
         for name,value in (
             ("get_algebraic",True),("get_substituted",False),
-            ("get_region",None),("get_kind","scalar-field"),
+            ("get_region",None),("get_assembly_region",None),
+            ("get_kind","scalar-field"),
             ("get_flow","flow"),("get_effort","effort"),
             ("get_mesh_id",0),("get_name","synthetic-port"),
         ):
