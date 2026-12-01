@@ -54,17 +54,23 @@ ENERGY:
                  + rho*g*alpha_h^2/(2*b)) dx + Mt*v^2/2
 
 RESEARCH STATUS / PHYSICAL WARNING:
-    The weak forms used here OMIT boundary fluxes, as in the older
-    experimental example. They do NOT independently enforce u=0 at the
-    walls. Thus the closed impermeable-wall energy law is FORMAL unless
-    the two wall traces are sufficiently small. We explicitly record
-    those traces and do not claim boundary validation, pointwise
-    positivity, or mesh convergence. Likewise CN with a nonlinear
-    Hamiltonian does not imply exact discrete energy conservation.
+    --walls open (the backward-compatible default) retains the historical
+    weak forms without independently enforced impermeability.
+    --walls closed adds two boundary Lagrange-multiplier port pairs to
+    enforce e_u = alpha_2/rho-v = 0 at x=0 and x=L.
+    Both modes report measured wall traces. The constrained scheme still
+    requires numerical qualification (DAE initialization, wall reactions,
+    energy budget, convergence); CN with a nonlinear Hamiltonian does not
+    imply exact discrete energy conservation.
 
 MINIMUM USER WORKFLOW (with SCRIMP >=1.3.1 numerical environment):
     python sandbox/sloshing_tank.py --mode both --final-time 0.1 \\
         --time-step 0.002 --output-dir outputs/sloshing_tank
+
+Closed-wall research pilot (separate output directory):
+    python sandbox/sloshing_tank.py --walls closed --mode solve \\
+        --final-time 0.02 --time-step 0.002 \\
+        --output-dir outputs/sloshing_tank/closed_pilot
 
 Render later, without GetFEM/SCRIMP (but with numpy/matplotlib/Pillow):
     python sandbox/sloshing_tank.py --mode render \\
@@ -117,6 +123,54 @@ TANK_MASS = 5.0
 FORCE_AMPLITUDE = 0.1
 # The forcing frequency is one cycle per unit of physical time.
 FORCE_FREQUENCY = 1.0
+
+# Physical endpoints of SCRIMP's built-in Interval mesh (one point per side).
+# Keep the boundary region IDs separate from the bulk region Omega=1.
+WALL_BOUNDARIES = (("left", "L", 10), ("right", "R", 11))
+
+
+def add_closed_wall_ports(tank: Any, scrimp_module: Any) -> None:
+    """Register two weak Dirichlet ports with wall-reaction multipliers.
+
+    Each flow control U is the prescribed relative boundary velocity;
+    its conjugate effort Y is the wall reaction. Use separate boundary
+    regions, never a global/lumped replacement for the FE traces.
+    """
+    for side, suffix, region in WALL_BOUNDARIES:
+        name = f"Wall {side}"
+        tank.add_control_port(scrimp_module.Control_Port(
+            name, f"U_{suffix}", "Prescribed relative wall velocity",
+            f"Y_{suffix}", "Wall reaction", "scalar-field",
+            region=region, position="flow",
+        ))
+        tank.add_FEM(scrimp_module.FEM(name, 1, "CG"))
+
+
+def closed_wall_bricks(scrimp_module: Any) -> list[Any]:
+    """Skew trace/reaction pair and algebraic boundary-velocity equation.
+
+    SCRIMP negates bricks in 'flow' position when assembling their
+    residuals. The two effort bricks are adjoint with opposite signs.
+    Setting U_L=U_R=0 then forces e_u=0 at both endpoints without
+    clamping alpha_2=0 (which would be wrong for a moving tank).
+    """
+    bricks = []
+    for side, suffix, region in WALL_BOUNDARIES:
+        bricks.extend((
+            scrimp_module.Brick(
+                f"Wall_flow_{suffix}", f"U_{suffix}*Test_Y_{suffix}",
+                [region], position="flow",
+            ),
+            scrimp_module.Brick(
+                f"Wall_reaction_{suffix}", f"Y_{suffix}*Test_alpha_2",
+                [region], position="effort",
+            ),
+            scrimp_module.Brick(
+                f"Wall_trace_{suffix}", f"-e_u*Test_Y_{suffix}",
+                [region], position="effort",
+            ),
+        ))
+    return bricks
 
 
 @dataclass
@@ -258,6 +312,7 @@ def sloshing_tank(
     save_step: float | None = None,
     adaptive: bool = False,
     time_scheme: str = "cn",
+    walls: str = "open",
 ):
     """Solve the original-variable 1-D fluid PDE + translating-tank ODE.
 
@@ -289,6 +344,8 @@ def sloshing_tank(
     # The supported methods were already exercised in the old prototype.
     if time_scheme not in ("cn", "bdf"):
         raise ValueError("time_scheme must be 'cn' or 'bdf'")
+    if walls not in ("open", "closed"):
+        raise ValueError("walls must be 'open' or 'closed'")
 
     # This suppresses GetFEM's Python-level trace verbosity, not C++ logs.
     gf.util_trace_level(0)
@@ -299,6 +356,7 @@ def sloshing_tank(
     tank.set_domain(S.Domain("Interval", {"L": TANK_LENGTH, "h": mesh_size}))
     # Preserve the physical geometry alongside the model for rendering.
     tank.sloshing_visualization = {"length": TANK_LENGTH, "width": TANK_WIDTH}
+    tank.sloshing_wall_mode = walls
 
     # First fluid state is original alpha_h=b*h: sectional area, NOT height.
     alpha_h = S.State("alpha_h", "Fluid cross-section b h", "scalar-field")
@@ -337,6 +395,10 @@ def sloshing_tank(
     # Three *global* scalars have exactly one DOF apiece.
     for name in ("P", "D", "tank_velocity"):
         tank.add_lumped_port(name)
+
+    if walls == "closed":
+        # These are genuine boundary FE variables, not extra PDE states.
+        add_closed_wall_ports(tank, S)
 
     # GWFL strings use these names; str(float) avoids locale surprises.
     constants = {
@@ -429,12 +491,19 @@ def sloshing_tank(
                 "(alpha_h*alpha_2 + (Mt*v-P)/ell)*Test_v", [1],
                 linear=False),
     ]
+    if walls == "closed":
+        bricks.extend(closed_wall_bricks(S))
     # Register every brick; GetFEM/PETSc handles their true FE assembly.
     for brick in bricks:
         tank.add_brick(brick)
+    if walls == "closed":
+        # Homogeneous velocity control makes the boundary reaction do no work.
+        # set_control also creates the constitutive equation for each U.
+        for side, suffix, region in WALL_BOUNDARIES:
+            tank.set_control(f"Wall {side}", "0.")
 
     # Start with a smooth, strictly positive section-area perturbation.
-    # No explicit impermeability boundary condition is asserted here.
+    # The closed-wall mode enforces e_u=0 weakly at both endpoints.
     tank.set_initial_value("alpha_h", "2.0+0.06*np.exp(-12.0*(x-0.8)**2)")
     # Zero absolute alpha_2 with v=0 corresponds to zero relative u.
     tank.set_initial_value("alpha_2", "0.0")
@@ -558,7 +627,10 @@ def sloshing_tank(
                  "energy_balance_error"):
         print(f"{name}: {tank.sloshing_metrics[name]:.9e}")
     print(f"time integrator: {time_scheme}; saved: {len(times)}; ")
-    print("NOTE: impermeable-wall boundary conditions are not yet imposed.")
+    if walls == "open":
+        print("NOTE: open-wall reference mode; impermeability is NOT imposed.")
+    else:
+        print("NOTE: closed-wall constraints requested; physical qualification pending.")
     # Plot interactive figures only for code calling this function directly.
     if plot:
         import matplotlib.pyplot as plt
@@ -625,8 +697,8 @@ def extract_series(tank: Any, samples: int = 121) -> TankSeries:
         depths[k] = area / TANK_WIDTH
         # Relative fluid velocity is the original e_u=q/rho-v.
         u = q/DENSITY - velocity[k]
-        # Impermeability requires u(0)=u(ell)=0; the weak code does NOT
-        # enforce it, so record the actual traces for physical review.
+        # Record actual FE wall traces, independently of whether closed-wall
+        # constraints were requested; never replace the traces with zeros.
         left_u[k], right_u[k] = u[0], u[-1]
 
     # Get energy + work on exactly those same PETSc saved times.
@@ -654,9 +726,15 @@ def extract_series(tank: Any, samples: int = 121) -> TankSeries:
     validate_series(data)
     # Emit wall-trace warnings even when other diagnostics look excellent.
     wall_max = float(max(np.max(np.abs(left_u)), np.max(np.abs(right_u))))
+    tank.sloshing_metrics["wall_velocity_max"] = wall_max
     print(f"max |relative velocity at either wall|: {wall_max:.9e}")
-    if wall_max > 1e-5:
-        print("WARNING: e_u at tank walls is nonzero; closed-wall model is NOT qualified.")
+    if getattr(tank, "sloshing_wall_mode", "open") == "closed":
+        if wall_max > 1e-8:
+            print("WARNING: imposed closed-wall FE traces exceed 1e-8; investigate the constraint.")
+        else:
+            print("Closed-wall FE trace check <= 1e-8 (full physical qualification still pending).")
+    elif wall_max > 1e-5:
+        print("WARNING: e_u at tank walls is nonzero; this is the unconstrained reference.")
     return data
 
 
@@ -998,6 +1076,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--save-step", type=float, default=None)
     # CN is the historical default; BDF2 is optional for comparisons.
     parser.add_argument("--scheme", choices=("cn", "bdf"), default="cn")
+    parser.add_argument(
+        "--walls", choices=("open", "closed"), default="open",
+        help="Open (historical unconstrained) or closed (zero relative wall velocity)",
+    )
     # Explicit opt-in adaptation; default is reproducible fixed time steps.
     parser.add_argument("--adaptive", action="store_true")
     # Number of tank-relative GetFEM interpolation samples per snapshot.
@@ -1036,7 +1118,8 @@ def main(argv: list[str] | None = None) -> None:
         tank = sloshing_tank(mesh_size=args.mesh_size,
                              final_time=args.final_time,
                              time_step=args.time_step, save_step=args.save_step,
-                             adaptive=args.adaptive, time_scheme=args.scheme)
+                             adaptive=args.adaptive, time_scheme=args.scheme,
+                             walls=args.walls)
         # Interpolate real FE snapshots, including the wall velocity traces.
         data = extract_series(tank, samples=args.samples)
         args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -1048,8 +1131,12 @@ def main(argv: list[str] | None = None) -> None:
                     "mesh_size": args.mesh_size, "time_step": args.time_step,
                     "save_step": args.save_step or args.time_step,
                     "final_time": args.final_time, "adaptive": args.adaptive,
-                    "scheme": args.scheme,
-                    "boundary_status": "not independently enforced/qualified",
+                    "scheme": args.scheme, "walls": args.walls,
+                    "boundary_status": (
+                        "homogeneous relative-wall constraints imposed; unqualified"
+                        if args.walls == "closed"
+                        else "not independently enforced/qualified"
+                    ),
                     **tank.sloshing_metrics}
         (args.output_dir/"sloshing_tank.metrics.json").write_text(
             json.dumps(metadata, indent=2, sort_keys=True)+"\n", encoding="utf-8")
