@@ -1,0 +1,30 @@
+name: Partial nonlinear dt mass — physical BDF2 SWE
+
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  shallow-water-physical:
+    name: GetFEM/PETSc real SWE BDF2 MPI1/MPI2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Pull released numerical dependencies
+        run: docker pull ghcr.io/g-haine/scrimp:1.3.0
+      - name: Genuine 3-step physical BDF2 time integration and full FE MPI parity
+        run: bash scripts/run-partial-dt-shallow-physical.sh
+      - name: Archive original native trajectories and energy/mass reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: partial-nonlinear-dt-shallow-physical
+          path: sandbox/outputs/partial-mass-physical-*/
+          if-no-files-found: warn
+          retention-days: 14
