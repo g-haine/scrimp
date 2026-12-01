@@ -39,7 +39,7 @@ class StarterProjectTest(unittest.TestCase):
         # Dev Containers may parse colons inside ${localEnv:...:fallback}
         # incorrectly, silently truncating "name:tag" to "name" and
         # triggering a docker pull of the nonexistent ":latest" image.
-        self.assertEqual(obj["image"], "scrimp-mpi:v1.3.0-rc1")
+        self.assertEqual(obj["image"], "ghcr.io/g-haine/scrimp:1.3.1")
         self.assertNotIn("${", obj["image"])
         self.assertEqual(obj["workspaceFolder"], "/work")
         self.assertIn("type=bind", obj["workspaceMount"])
@@ -141,7 +141,7 @@ class StarterProjectTest(unittest.TestCase):
         self.assertIn('linear=False, position="effort"', starter)
         self.assertNotIn('pc_factor_mat_solver_type="superlu"', starter)
 
-    def test_generator_default_image_is_local_candidate_with_tag(self):
+    def test_generator_default_image_is_public_release_with_tag(self):
         with tempfile.TemporaryDirectory() as temporary:
             dest = Path(temporary) / "DefaultSCRIMP"
             result = subprocess.run(
@@ -152,7 +152,7 @@ class StarterProjectTest(unittest.TestCase):
             config = json.loads(
                 (dest / ".devcontainer/devcontainer.json").read_text()
             )
-            self.assertEqual(config["image"], "scrimp-mpi:v1.3.0-rc1")
+            self.assertEqual(config["image"], "ghcr.io/g-haine/scrimp:1.3.1")
 
     def test_generator_creates_isolated_project_and_never_overwrites(self):
         with tempfile.TemporaryDirectory() as temporary:
