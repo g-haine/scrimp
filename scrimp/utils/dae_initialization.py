@@ -56,7 +56,8 @@ def _options(system):
     return atol, rtol, accuracy, passes, ksp_rtol, ksp_atol
 
 
-def _intervals(system, *, allow_nonlinear=False):
+def _intervals(system, *, allow_nonlinear=False, allow_lumped=False,
+               allow_substituted=False):
     """Classify every GetFEM unknown once and reject all unknown layouts.
 
     Nonlinear mass/stiffness is permitted ONLY when explicitly requested
@@ -67,9 +68,10 @@ def _intervals(system, *, allow_nonlinear=False):
         raise ValueError(
             "Algebraic initializer supports only linear mass and stiffness"
         )
-    if system.lumped_variables:
+    if system.lumped_variables and not allow_lumped:
         raise ValueError("Algebraic initializer does not support lumped ports")
-    if allow_nonlinear and any(p.get_substituted() for p in system.ports.values()):
+    if (allow_nonlinear and not allow_substituted
+            and any(p.get_substituted() for p in system.ports.values())):
         raise ValueError(
             "Nonlinear-affine initializer does not yet support substituted ports"
         )

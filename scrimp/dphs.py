@@ -3445,7 +3445,19 @@ class DPHS:
         ).strip().lower()
         if init_type == "algebraic":
             with self.profiler.measure("initial.petsc.algebraic_projection"):
-                self.initialization_report = initialize_linear_algebraic(self)
+                if (self.linear_mass and self.linear_stiffness
+                        and not self.lumped_variables):
+                    # Preserve the qualified MPI linear-algebraic path.
+                    self.initialization_report = initialize_linear_algebraic(self)
+                else:
+                    # General nonlinear/lumped index-1 or index-2 path:
+                    # algebraic projection plus hidden constraints.
+                    from scrimp.utils.index_reduced_dae import (
+                        initialize_index_reduced_algebraic,
+                    )
+                    self.initialization_report = (
+                        initialize_index_reduced_algebraic(self)
+                    )
             if rank == 0:
                 result = self.initialization_report
                 logging.info(
