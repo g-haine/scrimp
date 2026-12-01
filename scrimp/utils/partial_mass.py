@@ -65,7 +65,7 @@ def retain_time_columns(mat, mask):
         unwanted = segment[~mask[segment]]
         if len(unwanted):
             mat.setValues(
-                int(lo + row), unwanted,
+                [int(lo + row)], unwanted,
                 np.zeros(len(unwanted), dtype=np.float64),
             )
     mat.assemble()
