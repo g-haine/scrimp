@@ -41,11 +41,13 @@ class CorrectedDualFacetCNGates(unittest.TestCase):
         s=SCI.read_text(encoding="utf-8")
         for term in (
             "HEAT_FACES = 30", "WAVE_FACES = 31",
-            '("CN_P_interface_heat","U_T*Y_T",HEAT_FACES)',
-            '("CN_P_interface_wave","U_w*Y_w",WAVE_FACES)',
+            '("CN_P_interface_heat","U_T*Y_T",heat_faces)',
+            '("CN_P_interface_wave","U_w*Y_w",wave_faces)',
             "np.diff(H)+dt*(dissipation-port_exchange)",
-            "np.diff(traces[\"H_heat\"])+dt*(dissipation+signed_heat)",
-            "np.diff(H_wave)-dt*(signed_wave+outer)",
+            "defect_heat = np.diff(traces[\"H_heat\"]) + dt*(",
+            "dissipation + signed_heat + (0. if outer_is_wave else outer)",
+            "defect_wave = np.diff(H_wave) - dt*(",
+            "signed_wave + (outer if outer_is_wave else 0.)",
             '"interface_exchange_nontrivial":bool(ratio>1e-8)',
             '"energy_physics_qualified":False',
             '"old_doubled_interface_region_excluded_from_physical_power":True',

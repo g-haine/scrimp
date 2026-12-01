@@ -51,10 +51,14 @@ class HeatWaveCompatibleCNSourceTests(unittest.TestCase):
             self.assertIn(text,r)
     def test_no_automatic_initial_projection_policy_change(self):
         model=(ROOT/"examples/heat_wave.py").read_text(encoding="utf-8")
+        # Original Gaussian remains the default; optional gallery
+        # excitation is a separate, explicitly selected profile.
         self.assertIn(
-            'hw.set_initial_value("p", "5.*np.exp(-25*((x-0.6)*(x-0.6)+y*y))")',
+            'T_initial = "5.*np.exp(-25*((x-0.6)*(x-0.6)+y*y))"',
             model,
         )
+        self.assertIn("p_initial = T_initial",model)
+        self.assertIn('hw.set_initial_value("p", p_initial)',model)
         self.assertIn('init_step_ts_type="algebraic"',model)
         self.assertIn("original_init(system)",PILOT.read_text(encoding="utf-8"))
 
