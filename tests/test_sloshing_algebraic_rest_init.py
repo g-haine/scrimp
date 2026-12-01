@@ -24,6 +24,7 @@ def main():
         time_scheme="cn",
     )
     report=tank.sloshing_algebraic_rest_report
+    model=tank.gf_model
     assert report["kkt_residual_l2"] < 1e-10
     assert report["wall_acceleration_residual"] < 1e-10
     z0=np.asarray(tank.solution["z"][0],dtype=float)
