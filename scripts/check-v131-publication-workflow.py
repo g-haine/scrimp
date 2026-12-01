@@ -33,6 +33,7 @@ assert verified["permissions"]["issues"] == "write"
 assert verified["needs"] == "qualify-and-draft"
 assert spec["env"]["IMAGE"] == "ghcr.io/g-haine/scrimp:1.3.1"
 assert spec["env"]["TAG"] == "v1.3.1"
+assert "numpy>=1.24,<3" in source, "host NumPy is required by partial mass source tests"
 # With PyYAML YAML 1.1 the key 'on' may parse as Boolean True.
 trigger = spec.get("on", spec.get(True))
 assert "push" in trigger and trigger["push"]["branches"] == ["master"]
