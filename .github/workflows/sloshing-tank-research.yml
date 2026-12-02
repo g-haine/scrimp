@@ -167,19 +167,22 @@ jobs:
       - name: Native sparse/MPI algebraic DAE index-reduction tests
         run: |
           set -euo pipefail
-          for ranks in 1 2 4; do
-            echo "=== MPI ranks: $ranks ==="
-            docker run --rm --user "$(id -u):$(id -g)" \
-              -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
-              -e MPLBACKEND=Agg -e OMP_NUM_THREADS=1 \
-              -e OPENBLAS_NUM_THREADS=1 \
-              -v "$PWD:/work:rw" -w /work \
-              "$SCRIMP_IMAGE" \
-              mpiexec --oversubscribe -n "$ranks" \
-                python -u tests/test_sloshing_sparse_mpi_algebraic.py \
-              2>&1 | tee "sloshing-sparse-mpi-${ranks}.log"
-            grep -q "PASS_SLOSHING_SPARSE_MPI_ALGEBRAIC ranks=$ranks" \
-              "sloshing-sparse-mpi-${ranks}.log"
+          for method in lsqr gmres; do
+            for ranks in 1 2 4; do
+              echo "=== MPI ranks: $ranks / KSP: $method ==="
+              docker run --rm --user "$(id -u):$(id -g)" \
+                -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+                -e MPLBACKEND=Agg -e OMP_NUM_THREADS=1 \
+                -e OPENBLAS_NUM_THREADS=1 \
+                -e SCRIMP_DAE_SPARSE_KSP="$method" \
+                -v "$PWD:/work:rw" -w /work \
+                "$SCRIMP_IMAGE" \
+                mpiexec --oversubscribe -n "$ranks" \
+                  python -u tests/test_sloshing_sparse_mpi_algebraic.py \
+                2>&1 | tee "sloshing-sparse-mpi-${method}-${ranks}.log"
+              grep -q "PASS_SLOSHING_SPARSE_MPI_ALGEBRAIC ranks=$ranks" \
+                "sloshing-sparse-mpi-${method}-${ranks}.log"
+            done
           done
       - name: Retain native numerical evidence and GIF for review
         if: always()

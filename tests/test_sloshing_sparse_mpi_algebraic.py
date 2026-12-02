@@ -36,6 +36,8 @@ def main():
     assert report["status"] == "PASS", report
     assert report["backend"] == "sparse_mpi_index_reduced", report
     assert report["sparse"]
+    method = os.environ.get("SCRIMP_DAE_SPARSE_KSP", "lsqr")
+    assert report["sparse_ksp_type"] == method, report
     assert report["mpi_ranks"] == mpi.size
     assert report["differential_initial_exact"]
     assert not report["pseudo_ts_executed"]
@@ -53,7 +55,7 @@ def main():
         print(
             "PASS_SLOSHING_SPARSE_MPI_ALGEBRAIC "
             f"ranks={mpi.size} full={report['native_full_initial_residual_l2']:.3e} "
-            f"KSP={report['sparse_ksp_iterations']} "
+            f"solver={method} KSP={report['sparse_ksp_iterations']} "
             f"augmented_nnz={report['sparse_augmented_nnz']}",
             flush=True,
         )
