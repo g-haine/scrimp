@@ -32,6 +32,7 @@ This is not a general higher-index DAE method: second and higher
 constraint differentiations are not silently inferred or claimed.
 """
 
+import os
 import numpy as np
 from mpi4py import MPI
 from petsc4py import PETSc
@@ -371,7 +372,19 @@ def initialize_sparse_index_reduced_algebraic(system):
         solver = keep(PETSc.KSP().create(comm=aug.getComm()))
         solver.setOptionsPrefix("scrimp_dae_sparse_index_")
         solver.setOperators(aug)
-        solver.setType(PETSc.KSP.Type.LSQR)
+        # Compare minimal-residual GMRES against the validated LSQR
+        # baseline without introducing a normal-equations matrix.
+        solver_type = os.environ.get(
+            "SCRIMP_DAE_SPARSE_KSP", "lsqr"
+        ).strip().lower()
+        if solver_type not in ("lsqr", "gmres"):
+            raise ValueError("SCRIMP_DAE_SPARSE_KSP must be lsqr or gmres")
+        solver.setType(
+            PETSc.KSP.Type.GMRES if solver_type == "gmres"
+            else PETSc.KSP.Type.LSQR
+        )
+        if solver_type == "gmres":
+            solver.setGMRESRestart(min(n+len(alg), 200))
         solver.getPC().setType(PETSc.PC.Type.NONE)
         solver.setTolerances(
             rtol=kr, atol=ka,
@@ -418,6 +431,7 @@ def initialize_sparse_index_reduced_algebraic(system):
         report.update({
             "sparse_augmented_dofs": n+len(alg),
             "sparse_augmented_nnz": int(aug.getInfo()["nz_used"]),
+            "sparse_ksp_type": solver_type,
             "sparse_ksp_reason": reason,
             "sparse_ksp_iterations": iterations,
             "sparse_ksp_residual_history": history_kkt,
