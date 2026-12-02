@@ -519,15 +519,19 @@ def sloshing_tank(
     tank.gf_model.set_variable("v", np.asarray([0.0]))
 
     # PETSc TS integrates the differential-algebraic coupled system.
+    # SuperLU is serial-only; an MPIAIJ physical Jacobian needs MUMPS.
+    # This solver choice is independent of the DAE initializer.
+    from mpi4py import MPI
+    mpi_ranks = MPI.COMM_WORLD.Get_size()
     options = dict(
         # Crank--Nicolson by default, BDF2 available for comparison.
         ts_type=time_scheme,
         # Reach the requested endpoint instead of silently stepping past it.
         ts_exact_final_time="matchstep",
-        # Robust single-rank sparse direct solve for this pedagogical pilot.
+        # Parallel LU is handled by MUMPS; keep SuperLU in serial.
         ksp_type="gmres",
         pc_type="lu",
-        pc_factor_mat_solver_type="superlu",
+        pc_factor_mat_solver_type=("mumps" if mpi_ranks > 1 else "superlu"),
         t_0=0.0,
         t_f=float(final_time),
         dt=float(time_step),
