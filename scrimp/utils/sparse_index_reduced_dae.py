@@ -259,7 +259,7 @@ def initialize_sparse_index_reduced_algebraic(system):
             )
             if len(corrections) != len(owned_alg):
                 raise ValueError("Distributed algebraic projection layout mismatch")
-            state_before = _set_full_original_model(system, z, t0=t0)
+            _set_full_original_model(system, z, t0=t0)
             improved = False
             for exponent in range(9):
                 damp = 2.**(-exponent)
@@ -375,7 +375,7 @@ def initialize_sparse_index_reduced_algebraic(system):
         # Compare minimal-residual GMRES against the validated LSQR
         # baseline without introducing a normal-equations matrix.
         solver_type = os.environ.get(
-            "SCRIMP_DAE_SPARSE_KSP", "lsqr"
+            "SCRIMP_DAE_SPARSE_KSP", "gmres"
         ).strip().lower()
         if solver_type not in ("lsqr", "gmres"):
             raise ValueError("SCRIMP_DAE_SPARSE_KSP must be lsqr or gmres")

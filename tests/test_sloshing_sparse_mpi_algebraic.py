@@ -36,7 +36,7 @@ def main():
     assert report["status"] == "PASS", report
     assert report["backend"] == "sparse_mpi_index_reduced", report
     assert report["sparse"]
-    method = os.environ.get("SCRIMP_DAE_SPARSE_KSP", "lsqr")
+    method = os.environ.get("SCRIMP_DAE_SPARSE_KSP", "gmres")
     assert report["sparse_ksp_type"] == method, report
     assert report["mpi_ranks"] == mpi.size
     assert report["differential_initial_exact"]

@@ -3420,10 +3420,11 @@ class DPHS:
 
         The `algebraic` strategy projects algebraic variables while
         preserving prescribed differential initial coefficients. The
-        qualified linear distributed path is unchanged. For nonlinear
-        or lumped models, the guarded rank-revealing serial backend
-        also determines hidden constraints and initial reactions,
-        rejecting unsupported higher-index or oversized systems.
+        qualified linear distributed path is unchanged. Nonlinear or
+        lumped index-one/two models use rank-revealing dense MPI=1
+        initialization on small systems and a distributed PETSc AIJ
+        sparse augmented KKT for MPI>1 or larger systems. Unsupported
+        higher-index cases are rejected; there is no pseudo fallback.
         Historical `pseudo` remains available by explicit request;
         it integrates a tiny pseudo-time PETSc TS and can move the
         differential coefficients. The alternative historical
@@ -3434,9 +3435,9 @@ class DPHS:
 
         `init_step_ts_type=algebraic` performs no pseudo-time integration.
         Linear problems use the native distributed PETSc LSQR projector;
-        nonlinear/lumped index-one/two models use a guarded index-
-        reduced backend. See docs/DAE_INDEX_REDUCED_ALGEBRAIC.md. Explicit historical
-        relaxation options remain available. Changing the default
+        nonlinear/lumped index-one/two models use the guarded dense or
+        sparse index-reduced backend. See docs/DAE_INDEX_REDUCED_ALGEBRAIC.md.
+        Explicit historical relaxation options remain available. Changing the default
         is subject to an independent native and migration release gate;
         the main physical TS remains unchanged.
 
