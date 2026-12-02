@@ -3453,14 +3453,40 @@ class DPHS:
                     # Preserve the qualified MPI linear-algebraic path.
                     self.initialization_report = initialize_linear_algebraic(self)
                 else:
-                    # General nonlinear/lumped index-1 or index-2 path:
-                    # algebraic projection plus hidden constraints.
-                    from scrimp.utils.index_reduced_dae import (
-                        initialize_index_reduced_algebraic,
-                    )
-                    self.initialization_report = (
-                        initialize_index_reduced_algebraic(self)
-                    )
+                    # Keep the qualified dense MPI=1 reference for
+                    # small problems, use distributed sparse PETSc for
+                    # MPI>1 and larger problems. Explicit testing can
+                    # override the backend without changing the user
+                    # keyword init_step_ts_type='algebraic'.
+                    backend = os.environ.get(
+                        "SCRIMP_DAE_ALGEBRAIC_BACKEND", "auto"
+                    ).strip().lower()
+                    if backend not in ("auto", "dense", "sparse"):
+                        raise ValueError(
+                            "SCRIMP_DAE_ALGEBRAIC_BACKEND must be "
+                            "auto, dense or sparse"
+                        )
+                    if backend == "auto":
+                        backend = (
+                            "sparse"
+                            if (max_rank > 1
+                                or self.gf_model.nbdof() > 512)
+                            else "dense"
+                        )
+                    if backend == "sparse":
+                        from scrimp.utils.sparse_index_reduced_dae import (
+                            initialize_sparse_index_reduced_algebraic,
+                        )
+                        self.initialization_report = (
+                            initialize_sparse_index_reduced_algebraic(self)
+                        )
+                    else:
+                        from scrimp.utils.index_reduced_dae import (
+                            initialize_index_reduced_algebraic,
+                        )
+                        self.initialization_report = (
+                            initialize_index_reduced_algebraic(self)
+                        )
             if rank == 0:
                 result = self.initialization_report
                 logging.info(
