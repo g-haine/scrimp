@@ -244,6 +244,14 @@ def main():
                         xweak.destroy()
                         dweak.destroy()
                         jweak.destroy()
+                    print(
+                        "ISSUE39 native opt-in diagnosis: "
+                        f"mass_assemblies={assembled_mass.call_count} "
+                        f"weak_backend={type(getattr(sys, '_weak_mass_backend', None)).__name__} "
+                        f"weak_checked={getattr(sys, '_weak_mass_backend_checked', False)} "
+                        f"phase={getattr(sys, '_profile_phase', None)}",
+                        flush=True,
+                    )
                     assert assembled_mass.call_count == 0, (
                         "Weak IFunction/IJacobian unexpectedly assembled "
                         "a nonlinear mass matrix"
