@@ -1,0 +1,58 @@
+name: DAE algebraic — short independent-model qualification
+
+on:
+  push:
+    branches:
+      - research/sloshing-tank
+    paths:
+      - "scrimp/**"
+      - "tests/test_dae_algebraic_other_models.py"
+      - "examples/mass_spring_damper.py"
+      - "examples/nonlinear_pendulum.py"
+      - ".github/workflows/dae-algebraic-cross-model.yml"
+  workflow_dispatch:
+
+jobs:
+  native-other-daes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    env:
+      SCRIMP_IMAGE: ghcr.io/g-haine/scrimp:1.3.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python source syntax
+        run: python -m py_compile tests/test_dae_algebraic_other_models.py
+      - name: Pull native GetFEM/PETSc image
+        run: docker pull "$SCRIMP_IMAGE"
+      - name: Cross-model native dense reference and sparse MPI regression
+        run: |
+          set -euo pipefail
+          for model in mass_spring pendulum; do
+            for combination in dense:1 sparse:1 sparse:2; do
+              backend="${combination%%:*}"
+              ranks="${combination##*:}"
+              echo "=== $model / $backend / MPI=$ranks ==="
+              docker run --rm --user "$(id -u):$(id -g)" \
+                -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+                -e MPLBACKEND=Agg -e OMP_NUM_THREADS=1 \
+                -e OPENBLAS_NUM_THREADS=1 \
+                -v "$PWD:/work:rw" -w /work \
+                "$SCRIMP_IMAGE" \
+                mpiexec --oversubscribe -n "$ranks" \
+                  python -u tests/test_dae_algebraic_other_models.py \
+                    --model "$model" --backend "$backend" \
+                  2>&1 | tee "dae-other-${model}-${backend}-${ranks}.log"
+              grep -q '"status": "PASS"' \
+                "dae-other-${model}-${backend}-${ranks}.log"
+            done
+          done
+      - name: Collect qualification logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dae-independent-model-qualification
+          path: "dae-other-*.log"
+          if-no-files-found: warn
+          retention-days: 7
