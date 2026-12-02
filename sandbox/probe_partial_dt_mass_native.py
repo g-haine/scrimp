@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+from unittest.mock import patch
 
 import numpy as np
 from mpi4py import MPI
@@ -109,7 +110,14 @@ def main():
     )
     try:
         mixed = os.environ.get("SCRIMP_PARTIAL_MASS_MIXED") == "1"
-        sys = build_system(Path(work) / "mesh", mixed_mass=mixed)
+        mass_case = os.environ.get("SCRIMP_ISSUE39_MASS_CASE", "polynomial")
+        assert mass_case in ("polynomial", "rational")
+        sys = build_system(
+            Path(work) / "mesh", mixed_mass=mixed,
+            h_mass_form=(
+                "1/h*Test_h" if mixed and mass_case == "rational" else None
+            ),
+        )
         n = int(sys.gf_model.nbdof())
         h_start, h_count = map(int, sys.gf_model.interval_of_variable("h"))
         p_start, p_count = map(int, sys.gf_model.interval_of_variable("p"))
@@ -209,6 +217,69 @@ def main():
         )
         if error > 2e-5:
             raise RuntimeError(f"Native nonlinear mass IJacobian error {error}")
+        if os.environ.get("SCRIMP_ISSUE39_OPT_IN_WEAK") == "1":
+            # Compare the NEW production IFunction/IJacobian callback
+            # against the OLD callback at the same nonzero (z,zd,sig).
+            # Explicitly ensure there are ZERO nonlinear mass matrix
+            # assemblies in either weak callback.
+            reference_f = residual(zdata, zd)
+            with patch.dict(
+                os.environ, {"SCRIMP_NONLINEAR_MASS_WEAK": "1"}
+            ):
+                with patch.object(
+                    sys, "assemble_nl_mass", wraps=sys.assemble_nl_mass
+                ) as assembled_mass:
+                    candidate_f = residual(zdata, zd)
+                    xweak = distributed_vector(template, zdata)
+                    dweak = distributed_vector(template, zd)
+                    jweak = sys.tangent_mass.duplicate(copy=True)
+                    tsweak = AuditTS()
+                    try:
+                        sys.IJacobian(
+                            tsweak, 0., xweak, dweak, shift, jweak, jweak
+                        )
+                        candidate_Jv = mat_action(jweak, v)
+                    finally:
+                        tsweak.ksp.destroy()
+                        xweak.destroy()
+                        dweak.destroy()
+                        jweak.destroy()
+                    assert assembled_mass.call_count == 0, (
+                        "Weak IFunction/IJacobian unexpectedly assembled "
+                        "a nonlinear mass matrix"
+                    )
+                assert sys._weak_mass_backend is not None, (
+                    "Weak mass pilot silently fell back to matrices"
+                )
+            residual_error = float(np.linalg.norm(
+                candidate_f - reference_f
+            ))
+            jacobian_error = float(np.linalg.norm(
+                candidate_Jv - finite_diff
+            ))
+            legacy_jacobian_difference = float(np.linalg.norm(
+                candidate_Jv - Jv
+            ))
+            if residual_error > 1e-10:
+                raise RuntimeError(
+                    "Weak native IFunction disagreement: "
+                    f"{residual_error:.9e}"
+                )
+            if jacobian_error > 2e-7:
+                raise RuntimeError(
+                    "Weak native IJacobian directional disagreement: "
+                    f"{jacobian_error:.9e}"
+                )
+            if mpi.rank == 0:
+                print(
+                    "PASS_ISSUE39_WEAK_MASS_PRODUCTION_CALLBACKS "
+                    f"case={mass_case} ranks={mpi.size} dofs={n} "
+                    f"residual={residual_error:.12e} "
+                    f"jacobian_fd={jacobian_error:.12e} "
+                    f"jacobian_vs_legacy={legacy_jacobian_difference:.12e} "
+                    f"matrix_mass_assemblies={assembled_mass.call_count}",
+                    flush=True,
+                )
         if mpi.rank == 0:
             print(json.dumps({
                 "status": "PASS_PARTIAL_NONLINEAR_DT_NATIVE",

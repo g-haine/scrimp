@@ -8,6 +8,8 @@ on:
       - "sandbox/probe_v131_exact_partial_mass_weak.py"
       - "sandbox/probe_partial_dt_mass_native.py"
       - "scrimp/utils/weak_mass_expression.py"
+      - "scrimp/utils/weak_mass_backend.py"
+      - "scrimp/dphs.py"
       - "tests/test_weak_mass_expression.py"
       - ".github/workflows/getfem-direct-mass-research.yml"
   workflow_dispatch:
@@ -22,7 +24,7 @@ jobs:
       SCRIMP_IMAGE: ghcr.io/g-haine/scrimp:1.3.1
     steps:
       - uses: actions/checkout@v4
-      - run: python -m py_compile sandbox/probe_v131_exact_partial_mass_weak.py
+      - run: python -m py_compile sandbox/probe_v131_exact_partial_mass_weak.py sandbox/probe_partial_dt_mass_native.py scrimp/utils/weak_mass_backend.py
       - run: python -m unittest -v tests.test_weak_mass_expression
       - run: docker pull "$SCRIMP_IMAGE"
       - name: Compare exact GetFEM Diff weak mass with current SCRIMP mass
@@ -43,10 +45,32 @@ jobs:
                 "issue39-direct-getfem-${case}-${ranks}.log"
             done
           done
+      - name: Native production IFunction/IJacobian opt-in weak mass parity
+        run: |
+          set -euo pipefail
+          for case in polynomial rational; do
+            for ranks in 1 2; do
+              docker run --rm --user "$(id -u):$(id -g)" \
+                -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+                -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 \
+                -e SCRIMP_PARTIAL_MASS_MIXED=1 \
+                -e SCRIMP_ISSUE39_OPT_IN_WEAK=1 \
+                -e SCRIMP_ISSUE39_MASS_CASE="$case" \
+                -v "$PWD:/work:rw" -w /work \
+                "$SCRIMP_IMAGE" \
+                mpiexec --oversubscribe -n "$ranks" \
+                  python -u sandbox/probe_partial_dt_mass_native.py \
+                2>&1 | tee "issue39-production-weak-${case}-${ranks}.log"
+              grep -q "PASS_ISSUE39_WEAK_MASS_PRODUCTION_CALLBACKS case=$case ranks=$ranks" \
+                "issue39-production-weak-${case}-${ranks}.log"
+            done
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: issue39-direct-getfem-pilot
-          path: "issue39-direct-getfem-*.log"
+          path: |
+            issue39-direct-getfem-*.log
+            issue39-production-weak-*.log
           if-no-files-found: warn
           retention-days: 7
