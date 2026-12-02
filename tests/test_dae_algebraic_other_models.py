@@ -25,11 +25,11 @@ from unittest.mock import patch
 
 import numpy as np
 from mpi4py import MPI
-import scrimp as S
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "examples"))
+import scrimp as S  # source of the checked-out research branch, not image wheel
 
 from mass_spring_damper import mass_spring_damper
 from nonlinear_pendulum import nonlinear_pendulum
