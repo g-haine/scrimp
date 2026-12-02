@@ -17,13 +17,24 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 from unittest.mock import patch
 
 import numpy as np
 from mpi4py import MPI
 from petsc4py import PETSc
+
+# Native sandbox scripts must load the checked-out source, never the
+# image's installed wheel. Otherwise the tests miss the proposed patch.
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 import scrimp as S
+
+if Path(S.__file__).resolve().parents[1] != ROOT:
+    raise RuntimeError(
+        f"Native SCRIMP probe imported {S.__file__} instead of {ROOT}"
+    )
 
 
 def distributed_vector(template, values):
