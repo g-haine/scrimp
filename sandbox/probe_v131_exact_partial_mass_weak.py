@@ -76,7 +76,13 @@ def run():
         if mpi.rank == 0 else None,root=0
     )
     try:
-        system = build_system(Path(root)/"mesh",mixed_mass=True)
+        mass_case=os.environ.get("SCRIMP_ISSUE39_MASS_CASE","polynomial")
+        if mass_case not in ("polynomial","rational"):
+            raise ValueError("SCRIMP_ISSUE39_MASS_CASE must be polynomial or rational")
+        h_primitive=("1/h*Test_h" if mass_case=="rational" else None)
+        system = build_system(
+            Path(root)/"mesh",mixed_mass=True,h_mass_form=h_primitive
+        )
         model = system.gf_model
         n = int(model.nbdof())
         initial = real(model.from_variables(),"state")
@@ -113,8 +119,13 @@ def run():
         # SCRIMP negates flow-position bricks in GetFEM.
         # At z=base the shift terms vanish; automatic GetFEM tangent
         # contains both the exact mass Hessian and shift*mass.
+        # The exact scalar derivative of the primitive is evaluated
+        # analytically in this PROBE, to avoid accidentally claiming
+        # a generic lowering rule for arbitrary GWFL expressions.
+        h_coefficient=("-1/(h*h)" if mass_case=="rational" else "2*h")
         expr=(
-            "-(2*h*(issue39Rate_h+issue39Shift*(h-issue39Base_h))*Test_h"
+            f"-(({h_coefficient})*"
+            "(issue39Rate_h+issue39Shift*(h-issue39Base_h))*Test_h"
             " + h*(issue39Rate_p+issue39Shift*(p-issue39Base_p)).Test_p)"
         )
         model.set_time(0.)
@@ -128,7 +139,7 @@ def run():
         # formula or normalize an unexplained factor by hand.
         analytic=real(gf.asm(
             "generic",mim,1,
-            "-(2*h*issue39Rate_h*Test_h"
+            f"-(({h_coefficient})*issue39Rate_h*Test_h"
             " + h*issue39Rate_p.Test_p)",1,model
         ),"analytic weak mass")
         print(
@@ -201,14 +212,14 @@ def run():
         )
         reference=(f_plus-f_minus)/(2*eps)
         errJ=float(np.linalg.norm(exact-reference))
-        tolJ=2e-6*max(1.,np.linalg.norm(reference))
+        tolJ=2e-8*max(1.,np.linalg.norm(reference))
         print(f"ISSUE39 direct Jacobian: n={n}, MPI={mpi.size}, "
               f"||Jexact*v - dFfd||={errJ:.12e} / {tolJ:.12e}",
               flush=True)
         assert errJ < tolJ,(errJ,tolJ)
         if mpi.rank == 0:
             print("PASS_ISSUE39_GETFEM_DIFF_DIRECT_MASS "
-                  f"ranks={mpi.size} dofs={n} "
+                  f"case={mass_case} ranks={mpi.size} dofs={n} "
                   f"residual={errF:.6e} tangent={errJ:.6e}",flush=True)
     finally:
         mpi.Barrier()

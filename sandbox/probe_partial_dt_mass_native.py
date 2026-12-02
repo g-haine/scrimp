@@ -32,7 +32,7 @@ def distributed_vector(template, values):
     return out
 
 
-def build_system(mesh_dir, *, mixed_mass=False):
+def build_system(mesh_dir, *, mixed_mass=False, h_mass_form=None):
     sys = S.DPHS("real")
     sys.set_domain(S.Domain(
         "Rectangle", {"L": 1., "l": .5, "h": .35},
@@ -50,7 +50,7 @@ def build_system(mesh_dir, *, mixed_mass=False):
         # A second nonlinear mass brick with an INDEPENDENT selector:
         # Q_h=h*h, dt_variables=(h,), alongside Q_p=h*p, selector (p,).
         sys.add_brick(S.Brick(
-            "M_h", "h*h*Test_h", [1], dt=True, linear=False,
+            "M_h", h_mass_form or "h*h*Test_h", [1], dt=True, linear=False,
             position="flow", dt_variables=("h",),
         ))
     else:

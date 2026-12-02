@@ -25,17 +25,20 @@ jobs:
       - name: Compare exact GetFEM Diff weak mass with current SCRIMP mass
         run: |
           set -euo pipefail
-          for ranks in 1 2; do
-            docker run --rm --user "$(id -u):$(id -g)" \
-              -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
-              -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 \
-              -v "$PWD:/work:rw" -w /work \
-              "$SCRIMP_IMAGE" \
-              mpiexec --oversubscribe -n "$ranks" \
-                python -u sandbox/probe_v131_exact_partial_mass_weak.py \
-              2>&1 | tee "issue39-direct-getfem-${ranks}.log"
-            grep -q "PASS_ISSUE39_GETFEM_DIFF_DIRECT_MASS ranks=$ranks" \
-              "issue39-direct-getfem-${ranks}.log"
+          for case in polynomial rational; do
+            for ranks in 1 2; do
+              docker run --rm --user "$(id -u):$(id -g)" \
+                -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+                -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 \
+                -e SCRIMP_ISSUE39_MASS_CASE="$case" \
+                -v "$PWD:/work:rw" -w /work \
+                "$SCRIMP_IMAGE" \
+                mpiexec --oversubscribe -n "$ranks" \
+                  python -u sandbox/probe_v131_exact_partial_mass_weak.py \
+                2>&1 | tee "issue39-direct-getfem-${case}-${ranks}.log"
+              grep -q "PASS_ISSUE39_GETFEM_DIFF_DIRECT_MASS case=$case ranks=$ranks" \
+                "issue39-direct-getfem-${case}-${ranks}.log"
+            done
           done
       - uses: actions/upload-artifact@v4
         if: always()
