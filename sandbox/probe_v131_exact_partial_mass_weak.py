@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "sandbox"))
 
 from probe_partial_dt_mass_native import build_system
+from scrimp.utils.weak_mass_expression import lower_simple_selective_mass
 from scrimp.utils.linalg import convert_gmm_to_petsc
 
 
@@ -119,15 +120,18 @@ def run():
         # SCRIMP negates flow-position bricks in GetFEM.
         # At z=base the shift terms vanish; automatic GetFEM tangent
         # contains both the exact mass Hessian and shift*mass.
-        # The exact scalar derivative of the primitive is evaluated
-        # analytically in this PROBE, to avoid accidentally claiming
-        # a generic lowering rule for arbitrary GWFL expressions.
+        # Strict, generic and GUARDED weak-form lowering: each brick
+        # retains a single test factor, while Diff acts only on its
+        # coefficient. All other GWFL expressions must fall back.
         h_coefficient=("-1/(h*h)" if mass_case=="rational" else "2*h")
-        expr=(
-            f"-(({h_coefficient})*"
-            "(issue39Rate_h+issue39Shift*(h-issue39Base_h))*Test_h"
-            " + h*(issue39Rate_p+issue39Shift*(p-issue39Base_p)).Test_p)"
+        from_h=lower_simple_selective_mass(
+            h_primitive or "h*h*Test_h",("h",),
         )
+        from_p=lower_simple_selective_mass(
+            "h*p.Test_p",("p",),
+        )
+        assert from_h is not None and from_p is not None
+        expr=f"({from_h}) + ({from_p})"
         model.set_time(0.)
         model.to_variables(initial.copy())
         mim = system.domain._int_method[0]
