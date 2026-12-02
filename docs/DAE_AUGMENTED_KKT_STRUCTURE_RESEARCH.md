@@ -53,6 +53,7 @@ différentiées, et leur effet sur les équations physiques est réel.
 |---|---:|---:|---:|---:|---:|
 | \(h=0,25\) | 61 | 94 | 2 | 2 | \(1,176\times10^4\) |
 | \(h=0,10\) | 133 | 202 | 2 | 2 | \(7,877\times10^4\) |
+| \(h=0,05\) | 253 | 382 | 2 | 2 | \(4,654\times10^5\) |
 
 Les identités de noyau sont vérifiées par multiplication **avec
 les matrices assemblées** : erreurs relatives au plus
@@ -64,6 +65,14 @@ Le conditionnement non nul se dégrade d'environ \(6,70\) lorsque
 itérations (facteur 6,63). Cette corrélation **ne démontre pas**
 une relation causale, mais oriente le prochain chantier vers
 un préconditionnement de la dynamique et des contraintes.
+
+À \(h=0,05\), le conditionnement atteint
+\(4,65\times10^5\) : il augmente encore d'un facteur \(5,91\)
+par rapport à \(h=0,1\), **sans apparition d'une troisième
+direction de noyau**. Sur les trois maillages, sa dégradation
+est approximativement compatible avec une puissance comprise
+entre \(h^{-2}\) et \(h^{-3}\), mais ces trois valeurs
+ne constituent pas une preuve d'ordre asymptotique.
 
 Le nombre de directions de jauge reste **constant : deux**.
 Une simple élimination des directions \(\dot Y\) pourrait éviter

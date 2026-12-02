@@ -160,8 +160,8 @@ def main():
     gauge = vt[rank_a:, :]
     maximum = 0.
     # Variable labels are diagnostics only; never used in the solver.
-    seen_variables = set()
     for pos, basis in enumerate(gauge):
+        seen_variables = set()
         g = np.zeros(n + len(alg))
         g[alg] = basis
         relative = np.linalg.norm(K @ g) / max(
