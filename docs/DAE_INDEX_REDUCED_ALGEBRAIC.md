@@ -111,6 +111,8 @@ La baisse du nombre d'itérations **n'est pas** une preuve de gain
 La méthode creuse reste un prototype de recherche tant que plusieurs
 modèles et des maillages plus grands n'ont pas été qualifiés.
 
+Voir également [l'analyse des noyaux et du conditionnement du KKT](DAE_AUGMENTED_KKT_STRUCTURE_RESEARCH.md).
+
 ## Limitations conservées explicitement
 
 - DAE réelles, semi-explicites, masse nulle sur les lignes et colonnes

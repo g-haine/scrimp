@@ -202,7 +202,7 @@ jobs:
       - name: Native structural SVD of the small accepted augmented KKT (diagnostic-only)
         run: |
           set -euo pipefail
-          for h in 0.25 0.1; do
+          for h in 0.25 0.1 0.05; do
             docker run --rm --user "$(id -u):$(id -g)" \
               -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
               -e MPLBACKEND=Agg -e OMP_NUM_THREADS=1 \

@@ -159,7 +159,8 @@ def main():
     # time derivative, without disturbing any physical state rate.
     gauge = vt[rank_a:, :]
     maximum = 0.
-    by_variable = []
+    # Variable labels are diagnostics only; never used in the solver.
+    seen_variables = set()
     for pos, basis in enumerate(gauge):
         g = np.zeros(n + len(alg))
         g[alg] = basis
@@ -189,8 +190,9 @@ def main():
                             else [port.get_effort()]))
             )
             for name in names:
-                if not name or name in by_variable:
+                if not name or name in seen_variables:
                     continue
+                seen_variables.add(name)
                 try:
                     first, count = model.interval_of_variable(name)
                 except (KeyError, ValueError, RuntimeError):
