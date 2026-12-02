@@ -1,0 +1,46 @@
+name: Nonlinear mass — GetFEM direct weak assembly research
+
+on:
+  push:
+    branches:
+      - research/sloshing-tank
+    paths:
+      - "sandbox/probe_v131_exact_partial_mass_weak.py"
+      - "sandbox/probe_partial_dt_mass_native.py"
+      - ".github/workflows/getfem-direct-mass-research.yml"
+  workflow_dispatch:
+
+jobs:
+  native-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    env:
+      SCRIMP_IMAGE: ghcr.io/g-haine/scrimp:1.3.1
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m py_compile sandbox/probe_v131_exact_partial_mass_weak.py
+      - run: docker pull "$SCRIMP_IMAGE"
+      - name: Compare exact GetFEM Diff weak mass with current SCRIMP mass
+        run: |
+          set -euo pipefail
+          for ranks in 1 2; do
+            docker run --rm --user "$(id -u):$(id -g)" \
+              -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+              -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 \
+              -v "$PWD:/work:rw" -w /work \
+              "$SCRIMP_IMAGE" \
+              mpiexec --oversubscribe -n "$ranks" \
+                python -u sandbox/probe_v131_exact_partial_mass_weak.py \
+              2>&1 | tee "issue39-direct-getfem-${ranks}.log"
+            grep -q "PASS_ISSUE39_GETFEM_DIFF_DIRECT_MASS ranks=$ranks" \
+              "issue39-direct-getfem-${ranks}.log"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue39-direct-getfem-pilot
+          path: "issue39-direct-getfem-*.log"
+          if-no-files-found: warn
+          retention-days: 7

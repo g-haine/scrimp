@@ -1,0 +1,159 @@
+# SCRIMP - Simulation and ContRol of Interactions in Multi-Physics
+#
+# Copyright (C) 2015-2026 ISAE-SUPAERO -- GNU GPLv3
+#
+# See LICENSE in the repository.
+#
+# github: https://github.com/g-haine/scrimp
+
+"""Issue #39: NATIVE non-invasive GetFEM Diff weak-mass feasibility audit.
+
+Compare the released per-brick (DQ)P*zd PETSc mass action with GetFEM's
+automatic weak directional derivative, on the same nonlinear mixed
+two-brick problem, including the exact implicit TS Jacobian shift.
+
+This deliberately DOES NOT alter the production IFunction/IJacobian.
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+import getfem as gf
+import numpy as np
+from mpi4py import MPI
+from petsc4py import PETSc
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "sandbox"))
+
+from probe_partial_dt_mass_native import build_system
+
+
+def real(values, label):
+    values = np.asarray(values)
+    if np.iscomplexobj(values):
+        assert np.max(np.abs(values.imag), initial=0.) < 1e-12, label
+        values = values.real
+    return np.asarray(values, dtype=float).ravel().copy()
+
+
+def mass_action(system, state, rate):
+    """Use the REAL current SCRIMP selective nonlinear mass assembly."""
+    n = len(state)
+    system.gf_model.set_time(0.)
+    system.gf_model.to_variables(state.copy())
+    system.assemble_nl_mass()
+    z = system.tangent_mass.createVecRight()
+    f = system.tangent_mass.createVecLeft()
+    try:
+        lo, hi = z.getOwnershipRange()
+        if hi > lo:
+            z.setValues(np.arange(lo, hi, dtype=PETSc.IntType),
+                        rate[lo:hi])
+        z.assemble()
+        system.tangent_mass.mult(z, f)
+        first,last = f.getOwnershipRange()
+        result = np.zeros(n)
+        for start,end,chunk in MPI.COMM_WORLD.allgather(
+            (first,last,real(f.getArray(readonly=True),"mass_action"))
+        ):
+            result[start:end] = chunk
+        return result
+    finally:
+        z.destroy()
+        f.destroy()
+
+
+def run():
+    mpi = MPI.COMM_WORLD
+    root = mpi.bcast(
+        tempfile.mkdtemp(prefix="scrimp-exact-mass-",dir=os.getcwd())
+        if mpi.rank == 0 else None,root=0
+    )
+    try:
+        system = build_system(Path(root)/"mesh",mixed_mass=True)
+        model = system.gf_model
+        n = int(model.nbdof())
+        initial = real(model.from_variables(),"state")
+        intervals = {}
+        for name in ("h","p"):
+            start,count=map(int,model.interval_of_variable(name))
+            intervals[name] = slice(start,start+count)
+        rate=np.zeros(n)
+        rate[intervals["h"]]=.7
+        rate[intervals["p"]]=.4
+        variation=np.zeros(n)
+        variation[intervals["h"]]=.03
+        variation[intervals["p"]]=-.02
+        shift=.6
+        eps=1e-6
+
+        # Create directional data in exactly the FE spaces of each
+        # selected dynamic state. The rate data are CONSTANT when
+        # GetFEM differentiates with respect to the model unknowns.
+        for var in ("h","p"):
+            mf=model.mesh_fem_of_variable(var)
+            model.add_initialized_fem_data(
+                "issue39Rate_"+var,mf,rate[intervals[var]]
+            )
+            model.add_initialized_fem_data(
+                "issue39Base_"+var,mf,initial[intervals[var]]
+            )
+        model.add_initialized_data("issue39Shift",[shift])
+
+        # Two independent selectors: Q_h=h² Test_h, Q_p=hp Test_p.
+        # At z=base the shift term is identically zero, but its
+        # GetFEM derivative contributes EXACTLY shift*DQ*P.
+        expr=(
+            "Diff((h*h*Test_h),h,"
+            "(issue39Rate_h+issue39Shift*(h-issue39Base_h)))"
+            " + Diff((h*p.Test_p),p,"
+            "(issue39Rate_p+issue39Shift*(p-issue39Base_p)))"
+        )
+        model.set_time(0.)
+        model.to_variables(initial.copy())
+        mim = system.domain._int_method[0]
+        direct = real(gf.asm("generic",mim,1,expr,1,model),
+                      "direct weak mass")
+        previous=mass_action(system,initial,rate)
+        errF=float(np.linalg.norm(direct-previous))
+        print(f"ISSUE39 direct residual: n={n}, MPI={mpi.size}, "
+              f"||DiffQ - MPzd||={errF:.12e}",flush=True)
+        assert errF < 1e-10*max(1.,np.linalg.norm(previous)),errF
+
+        # Assembly of order 2 = GetFEM exact tangent; no finite
+        # differences of GetFEM matrices. Test it against an
+        # INDEPENDENT centered directional derivative of the existing
+        # physical selective mass action, including TS shift.
+        model.to_variables(initial.copy())
+        matrix = gf.asm("generic",mim,2,expr,1,model)
+        exact=real(matrix.mult(variation),"exact GetFEM matrix action")
+        f_plus=mass_action(
+            system,initial+eps*variation,rate+eps*shift*variation
+        )
+        f_minus=mass_action(
+            system,initial-eps*variation,rate-eps*shift*variation
+        )
+        reference=(f_plus-f_minus)/(2*eps)
+        errJ=float(np.linalg.norm(exact-reference))
+        tolJ=2e-6*max(1.,np.linalg.norm(reference))
+        print(f"ISSUE39 direct Jacobian: n={n}, MPI={mpi.size}, "
+              f"||Jexact*v - dFfd||={errJ:.12e} / {tolJ:.12e}",
+              flush=True)
+        assert errJ < tolJ,(errJ,tolJ)
+        if mpi.rank == 0:
+            print("PASS_ISSUE39_GETFEM_DIFF_DIRECT_MASS "
+                  f"ranks={mpi.size} dofs={n} "
+                  f"residual={errF:.6e} tangent={errJ:.6e}",flush=True)
+    finally:
+        mpi.Barrier()
+        if mpi.rank == 0:
+            shutil.rmtree(root)
+
+
+if __name__ == "__main__":
+    run()
