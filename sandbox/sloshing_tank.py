@@ -305,6 +305,44 @@ def validate_series(data: TankSeries) -> None:
         raise ValueError("Unknown PETSc time integration scheme")
 
 
+def _runtime_scrimp_version(module: Any) -> str:
+    """Identify the SCRIMP version of the code actually being executed.
+
+    A Dev Container can contain a wheel from an older release while
+    `sys.path` imports the checked-out research sources. In that case,
+    `importlib.metadata.version("scrimp")` describes the unrelated
+    wheel, not the package used by this solver.
+    """
+    checkout = Path(__file__).resolve().parents[1]
+    imported = Path(module.__file__).resolve()
+    if imported == (checkout / "scrimp" / "__init__.py").resolve():
+        # Read the source checkout's declared version without executing
+        # setup.py, which would launch a package build/install.
+        import ast
+
+        setup_file = checkout / "setup.py"
+        tree = ast.parse(setup_file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if (not isinstance(node.func, ast.Attribute)
+                    or node.func.attr != "setup"):
+                continue
+            for keyword in node.keywords:
+                if keyword.arg == "version" and isinstance(
+                    keyword.value, ast.Constant
+                ) and isinstance(keyword.value.value, str):
+                    return keyword.value.value
+        raise RuntimeError(
+            f"Cannot determine SCRIMP source version in {setup_file}"
+        )
+
+    # For an imported wheel/installed package, distribution metadata
+    # correctly describes the package that is actually in use.
+    from importlib.metadata import version
+    return version("scrimp")
+
+
 def sloshing_tank(
     mesh_size: float = 0.1,
     final_time: float = 0.1,
@@ -327,12 +365,14 @@ def sloshing_tank(
     # GetFEM provides the real finite-element interpolation and integrals.
     import getfem as gf
 
-    # Runtime package validation stops someone accidentally using v1.3.0.
-    from importlib.metadata import version
-    # The new parameter exists in version 1.3.1 and later SCRIMP releases.
-    scrimp_version = version("scrimp")
+    # Validate the version of the actual imported source. Editable
+    # checkouts can coexist with older installed wheel metadata.
+    scrimp_version = _runtime_scrimp_version(S)
     if tuple(int(x) for x in scrimp_version.split(".")[:3]) < (1, 3, 1):
-        raise RuntimeError(f"SCRIMP >=1.3.1 required, got {scrimp_version}")
+        raise RuntimeError(
+            f"SCRIMP >=1.3.1 required, got {scrimp_version} "
+            f"from {Path(S.__file__).resolve()}"
+        )
 
     # Positive mesh width, time horizon and timestep are non-negotiable.
     if any(not math.isfinite(float(x)) or float(x) <= 0
