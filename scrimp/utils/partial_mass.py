@@ -62,12 +62,26 @@ def retain_time_columns(mat, mask):
         raise ValueError("Nonlinear mass column mask length mismatch")
     if len(cols) and (np.min(cols) < 0 or np.max(cols) >= ncols):
         raise ValueError("Nonlinear mass CSR has invalid column indices")
-    for row in range(hi - lo):
-        segment = cols[ptr[row]:ptr[row + 1]]
-        unwanted = segment[~mask[segment]]
-        if len(unwanted):
-            mat.setValues(
-                [int(lo + row)], unwanted,
-                np.zeros(len(unwanted), dtype=np.float64),
-            )
+    # petsc4py Mat.setValuesCSR inserts all locally owned rows at once,
+    # including off-process columns in MPIAIJ. Avoid one Python -> PETSc
+    # crossing per sparse row when the selected pattern changes.
+    #
+    # Keep structural zero entries and the source matrix's dtype. The
+    # original per-row path remains only for lightweight mock matrices
+    # that do not provide the native petsc4py interface.
+    if hasattr(mat, "setValuesCSR"):
+        _, _, values = mat.getValuesCSR()
+        filtered = np.asarray(values).copy()
+        filtered[~mask[np.asarray(cols, dtype=np.int64)]] = 0
+        if len(filtered):
+            mat.setValuesCSR(ptr, cols, filtered)
+    else:
+        for row in range(hi - lo):
+            segment = cols[ptr[row]:ptr[row + 1]]
+            unwanted = segment[~mask[segment]]
+            if len(unwanted):
+                mat.setValues(
+                    [int(lo + row)], unwanted,
+                    np.zeros(len(unwanted), dtype=np.float64),
+                )
     mat.assemble()

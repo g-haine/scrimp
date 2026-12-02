@@ -75,6 +75,19 @@ class MockMat:
         pass
 
 
+class CSRMat(MockMat):
+    """Simulate petsc4py's batched CSR insertion with owned row pointers."""
+    def __init__(self, dense):
+        super().__init__(dense)
+        self.batch_calls = 0
+
+    def setValuesCSR(self, pointers, columns, values):
+        self.batch_calls += 1
+        for row in range(self.dense.shape[0]):
+            begin, end = int(pointers[row]), int(pointers[row+1])
+            self.dense[row, columns[begin:end]] = values[begin:end]
+
+
 class PartialMassTests(unittest.TestCase):
     def test_explicit_contract(self):
         brick = Brick(
@@ -161,6 +174,23 @@ class PartialMassTests(unittest.TestCase):
         # Hessian output columns for h and p are NOT selected away.
         jac = np.array([[zd[1], 0.], [2*p*zd[0], 2*h*zd[0]]])
         np.testing.assert_allclose(actual, jac @ direction, atol=1e-9)
+
+    def test_native_like_csr_batch_matches_legacy_and_writes_once(self):
+        base = np.array([
+            [1., 2., 0., 4.],
+            [5., 0., 6., 7.],
+            [0., 8., 9., 0.],
+        ])
+        mask = np.array([False, True, False, True])
+        legacy, batch = MockMat(base), CSRMat(base)
+        partial.retain_time_columns(legacy, mask)
+        partial.retain_time_columns(batch, mask)
+        np.testing.assert_array_equal(batch.dense, legacy.dense)
+        np.testing.assert_array_equal(
+            batch.dense, [[0.,2.,0.,4.], [0.,0.,0.,7.],
+                          [0.,8.,0.,0.]],
+        )
+        self.assertEqual(batch.batch_calls, 1)
 
     def test_selects_independent_fe_intervals(self):
         self.assertEqual(

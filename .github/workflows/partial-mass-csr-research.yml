@@ -1,0 +1,55 @@
+name: Nonlinear dt mass — vectorized PETSc CSR masking qualification
+
+on:
+  push:
+    branches:
+      - research/sloshing-tank
+    paths:
+      - "scrimp/utils/partial_mass.py"
+      - "tests/test_partial_dt_mass.py"
+      - ".github/workflows/partial-mass-csr-research.yml"
+  workflow_dispatch:
+
+jobs:
+  verify-batched-csr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    env:
+      SCRIMP_IMAGE: ghcr.io/g-haine/scrimp:1.3.1
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m py_compile scrimp/utils/partial_mass.py tests/test_partial_dt_mass.py
+      - run: docker pull "$SCRIMP_IMAGE"
+      - name: Unit and genuine GetFEM/PETSc selective-mass regression
+        run: |
+          set -euo pipefail
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+            -e PYTHONPATH=/work \
+            -v "$PWD:/work:ro" -w /work \
+            "$SCRIMP_IMAGE" \
+            python -m unittest -v tests.test_partial_dt_mass \
+            2>&1 | tee partial-mass-csr-unit.log
+          for ranks in 1 2; do
+            docker run --rm --user "$(id -u):$(id -g)" \
+              -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+              -e PYTHONPATH=/work \
+              -e SCRIMP_PARTIAL_MASS_MIXED=1 \
+              -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 \
+              -v "$PWD:/work:rw" -w /work \
+              "$SCRIMP_IMAGE" \
+              mpiexec --oversubscribe -n "$ranks" \
+                python -u sandbox/probe_partial_dt_mass_native.py \
+              2>&1 | tee "partial-mass-csr-mpi-${ranks}.log"
+            grep -q PASS_PARTIAL_NONLINEAR_DT_NATIVE \
+              "partial-mass-csr-mpi-${ranks}.log"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vectorized-partial-mass-csr-native
+          path: "partial-mass-csr-*.log"
+          if-no-files-found: warn
+          retention-days: 7
