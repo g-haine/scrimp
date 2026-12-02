@@ -50,9 +50,43 @@ la tangente GetFEM aux parties linéaire et de raideur.
 - Aucun gain de temps **sur simulation complète** n'est revendiqué
   à partir des microbenchmarks d'une seule opération.
 
+## Qualification A/B native actuelle
+
+L'activation expérimentale a été vérifiée sur **les vrais callbacks**
+`DPHS.IFunction`/`IJacobian` en MPI 1 et 2, pour une masse
+polynomiale et une masse rationnelle. Le nombre d'appels à
+`assemble_nl_mass` est **zéro** dans les callbacks optimisés.
+Les défauts de résidu sont au plus `6.85e-17` et les écarts
+avec les jacobiens courants au plus `2.04e-12`.
+
+Une simulation **complète** du réservoir à parois imperméables,
+avec initialisation `algebraic` et deux pas CN, passe en MPI 1/2.
+L'écart maximal des trajectoires est respectivement
+`1.39e-16` et `2.43e-17`. Les observables et bilans sont
+inchangés à la précision des tests.
+
+### Benchmark des callbacks complets
+
+À `h=0.1`, **480 DDL**, 15 appels chronométrés après
+échauffement, sans solveur TS ni factorisation :
+
+| Callback | MPI 1 (matrice → faible) | MPI 2 (matrice → faible) |
+|---|---:|---:|
+| `IFunction` | 30.67 ms → 8.10 ms (**×3.78**) | 30.91 ms → 6.47 ms (**×4.78**) |
+| `IJacobian` | 113.99 ms → 31.81 ms (**×3.58**) | 111.20 ms → 29.85 ms (**×3.73**) |
+
+Écarts maximum sur ces tests : `1.04e-17` (résidus),
+`1.12e-15` (actions des jacobiens).
+
+Ces temps proviennent d'une unique exécution CI sur un problème
+de taille modérée. **Ce ne sont pas des gains de temps global TS**,
+et ils ne couvrent pas les conséquences d'un éventuel changement
+du nombre d'itérations de Newton ou du coût MUMPS.
+
 **Limitations ouvertes :** localisé/lumped, formes faibles générales,
 normalisations dépendantes des inconnues, performances à grande échelle.
 
 Tests : `sandbox/probe_partial_dt_mass_native.py`,
 `sandbox/probe_v131_exact_partial_mass_weak.py`,
-`tests/test_weak_mass_full_ts.py`.
+`tests/test_weak_mass_full_ts.py`,
+`sandbox/bench_issue39_callbacks.py`.
