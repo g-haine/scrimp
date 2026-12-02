@@ -83,8 +83,32 @@ de taille modérée. **Ce ne sont pas des gains de temps global TS**,
 et ils ne couvrent pas les conséquences d'un éventuel changement
 du nombre d'itérations de Newton ou du coût MUMPS.
 
-**Limitations ouvertes :** localisé/lumped, formes faibles générales,
-normalisations dépendantes des inconnues, performances à grande échelle.
+### Mixage champs FE et variables globales
+
+Un test supplémentaire vérifie les **mêmes** callbacks de production
+avec deux masses sélectives de champs et une masse non linéaire de
+port global à un seul degré de liberté, forme
+`om*om*Test_om/ell`, `dt_variables=("om",)`. Le taux et l'état
+de base sont enregistrés comme données scalaires GetFEM lorsque
+l'inconnue appartient à `lumped_variables`.
+
+La normalisation `/ell` est désormais incluse **dans le
+coefficient différentié**, ce qui évite d'omettre les dérivées
+d'une normalisation éventuellement dépendante de l'état.
+Les données FEM restent utilisées pour les états distribués.
+
+Les essais natifs passent en MPI 1 et 2 : 80 degrés de liberté,
+écarts des résidus `5.02e-16` et `2.32e-16`,
+écarts d'action des jacobiens contre le chemin actuel
+`3.45e-13` et `4.05e-13`, et zéro assemblage
+de masse non linéaire dans les callbacks optimisés.
+Ces contrôles s'ajoutent aux tests polynomiaux/rationnels
+et aux simulations complètes CN déjà validés.
+
+**Limites ouvertes :** ports localisés de type FE sur une frontière
+(non couverts par ce test global à un DOF), formes faibles générales,
+masse non linéaire sans sélecteur explicite, performance globale de
+grandes simulations et mémoire maximale.
 
 Tests : `sandbox/probe_partial_dt_mass_native.py`,
 `sandbox/probe_v131_exact_partial_mass_weak.py`,
