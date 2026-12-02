@@ -249,7 +249,11 @@ def main():
                         f"mass_assemblies={assembled_mass.call_count} "
                         f"weak_backend={type(getattr(sys, '_weak_mass_backend', None)).__name__} "
                         f"weak_checked={getattr(sys, '_weak_mass_backend_checked', False)} "
-                        f"phase={getattr(sys, '_profile_phase', None)}",
+                        f"phase={getattr(sys, '_profile_phase', None)} "
+                        f"linear_mass={sys.linear_mass} "
+                        f"weak_env={os.environ.get('SCRIMP_NONLINEAR_MASS_WEAK')} "
+                        f"residual_mode={os.environ.get('SCRIMP_NONLINEAR_RESIDUAL_FORM')} "
+                        f"jac_mode={os.environ.get('SCRIMP_NONLINEAR_MASS_JACOBIAN')}",
                         flush=True,
                     )
                     assert assembled_mass.call_count == 0, (
