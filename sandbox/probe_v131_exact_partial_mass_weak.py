@@ -122,6 +122,21 @@ def run():
         direct = real(gf.asm("generic",mim,1,expr,1,model),
                       "direct weak mass")
         previous=mass_action(system,initial,rate)
+        # Independent analytic weak forms for this TWO-BRICK PROBE
+        # only. Production optimization must NEVER assume a special
+        # formula or normalize an unexplained factor by hand.
+        analytic=real(gf.asm(
+            "generic",mim,1,
+            "-(2*h*issue39Rate_h*Test_h"
+            " + h*issue39Rate_p.Test_p)",1,model
+        ),"analytic weak mass")
+        print(
+            f"ISSUE39 analytic control: ||analytic-PETSc||="
+            f"{np.linalg.norm(analytic-previous):.12e} "
+            f"||Diff-analytic||={np.linalg.norm(direct-analytic):.12e} "
+            f"||analytic||={np.linalg.norm(analytic):.12e}",
+            flush=True,
+        )
         errF=float(np.linalg.norm(direct-previous))
         for name in ("h","p"):
             block=intervals[name]
