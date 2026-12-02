@@ -1,64 +1,56 @@
-# Sloshing tank — initialisation DAE générique `algebraic`
+# Sloshing tank — initialisation DAE avec `algebraic`
 
-## Motivation
+## Comparaison temporelle, données de recherche
 
-L'initialisation historique `pseudo` avance le système pendant
-une petite durée fictive `dt_init=dt**2`. Cette opération modifie
-les coefficients différentiels prescrits : nos archives donnaient
-`v(0)/dt**2 ≈ -1,50824e-4` pour le maillage `h=0,1`.
+Pour \(h=0{,}1\), \(\Delta t=5\times10^{-4}\), \(T=1\)
+et 2001 états sauvegardés :
 
-La bonne correction est **dans SCRIMP**, pas dans les équations
-particulières du réservoir : l'initialiseur `algebraic` est désormais
-étendu aux DAE non linéaires et aux contraintes de bord différentiées,
-sous les limites de qualification indiquées ci-dessous.
+| Diagnostic | `pseudo` | `algebraic` |
+|---|---:|---:|
+| Masse | \(4{,}44\times10^{-15}\) | \(3{,}55\times10^{-15}\) |
+| Contrainte globale | \(6{,}38\times10^{-16}\) | \(3{,}74\times10^{-14}\) |
+| Quantité de mouvement | \(2{,}618\times10^{-8}\) | \(2{,}618\times10^{-8}\) |
+| Défaut énergétique maximal | \(6{,}682342896\times10^{-7}\) | \(6{,}682341326\times10^{-7}\) |
+| Vitesse relative maximale aux parois | \(1{,}83\times10^{-16}\) | \(3{,}49\times10^{-13}\) |
 
-## Algorithme
+L'écart maximal des hauteurs sur la trajectoire vaut
+\(1{,}885\times10^{-7}\), celui de la vitesse du réservoir
+\(4{,}704\times10^{-8}\). L'écart entre les défauts énergétiques
+maximaux n'est que \(1{,}57\times10^{-13}\).
 
-Le système général est `F(t,z,zdot)=M(z)zdot+R(t,z)=0`,
-avec `z=(x,a)` et `x(0)=x0` prescrit. L'initialiseur :
+**Conclusion** : le défaut énergétique n'est pas expliqué par la
+pseudo-initialisation. Reprendre l'étude par les défauts de
+règle de chaîne et de puissance pas à pas de Crank–Nicolson.
 
-1. conserve exactement `x0` et projette `a0` sur `F_a(t0,x0,a,0)=0` ;
-2. détermine les noyaux gauche `W` et droit `V` de
-   `J_aa = ∂F_a/∂a` par SVD ;
-3. résout le système général d'accélération/réaction
+## Initialisation : la responsabilité du cœur SCRIMP
 
-   ```text
-   [ M_dd       J_da V ] [xdot] = [-F_d]
-   [ Wᵀ J_ad     0   ] [ eta]   [-Wᵀ ∂t F_a]
-   ```
+L'ancien mode `pseudo` déplace très légèrement les états
+différentiels ; sur nos archives, \(v(0)/\Delta t^2\)
+tend vers \(-1{,}50824\times10^{-4}\).
+Avec `algebraic`, SCRIMP conserve rigoureusement les
+coefficients initiaux prescrits et résout les relations constitutives,
+les réactions et les contraintes différentiées.
 
-4. reconstitue un taux algébrique compatible, vérifie les
-   contraintes différentiées et le **vrai résidu complet IFunction**.
+La correction propre au réservoir (`algebraic_rest`) a
+été retirée. La méthode du cœur est indépendante des états
+`alpha_h, alpha_2, P, D` et des noms des deux murs.
 
-Aucun nom de variable, élément fini ou mur propre au réservoir
-ne figure dans cet algorithme.
+## MPI : vérification native sur maillage pilote
 
-## Limites de qualification
+Avec \(h=0{,}25\), \(T=0{,}02\), la voie PETSc sparse passe
+MPI 1, 2 et 4 avec les deux solveurs LSQR et GMRES.
+Avec GMRES : 179 itérations dans les trois configurations,
+et résidu initial complet de l'ordre de \(10^{-14}\).
 
-- L'ancienne voie `algebraic` **linéaire et MPI distribuée** est
-  conservée intégralement.
-- La nouvelle voie utilise un solveur de rang dense avec
-  `MPI=1` et, par défaut, au maximum **512 degrés de liberté**.
-- Elle vise les DAE semi-explicites d'indice 1/2 dont le système
-  différentié est régulier. Les autres cas sont **rejetés explicitement**.
-- Pas de pseudo-pas silencieux et pas de modification des
-  états différentiels initiaux.
-- Cela ne prouve pas l'absence de défaut énergétique dans le
-  schéma CN ; la convergence temporelle reste une expérience distincte.
+Le choix **SuperLU en série / MUMPS en parallèle** concerne le
+solveur physique PETSc TS, et non l'initialiseur.
 
-## Validation
+Voir `docs/DAE_INDEX_REDUCED_ALGEBRAIC.md` pour les
+équations générales et les limites de qualification.
 
-Le calcul natif court à `h=0,25` a détecté **deux contraintes cachées**,
-retrouvé les réactions physiques
-`Y_L ≈ 0,0030077194`, `Y_R ≈ 0,0005509445`, et obtenu
-`||IFunction(t0,z0,zdot0)||₂ ≈ 1,3e-13`.
-La solution est identique à l'ancienne initialisation analytique
-spécifique au réservoir à environ `1e-13` près.
-Le code spécifique a été retiré de `sandbox/sloshing_tank.py`.
+## Reproduction, sans écrasement des données
 
-## Commandes
-
-Depuis le Dev Container après mise à jour Git :
+Depuis le Dev Container :
 
 ```bash
 python tests/test_sloshing_generic_algebraic_init.py
@@ -71,5 +63,12 @@ python sandbox/sloshing_tank.py \
   --output-dir outputs/sloshing_tank/closed_1s_algebraic
 ```
 
-Comparer à la référence `closed_1s_dt0005` (`pseudo`),
-sans écraser les données historiques.
+Ne pas relancer dans un dossier existant sans en préserver
+les données. Pour forcer les essais sparse en mono-processus :
+
+```bash
+SCRIMP_DAE_ALGEBRAIC_BACKEND=sparse \
+python tests/test_sloshing_sparse_mpi_algebraic.py
+```
+
+Le bilan énergétique de CN est un chantier distinct.

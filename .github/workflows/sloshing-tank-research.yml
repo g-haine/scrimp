@@ -184,6 +184,21 @@ jobs:
                 "sloshing-sparse-mpi-${method}-${ranks}.log"
             done
           done
+          # A second, finer mesh probes the MPI-KKT convergence rather
+          # than certifying merely one 61-DOF regression system.
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+            -e MPLBACKEND=Agg -e OMP_NUM_THREADS=1 \
+            -e OPENBLAS_NUM_THREADS=1 \
+            -e SCRIMP_DAE_SPARSE_KSP=gmres \
+            -v "$PWD:/work:rw" -w /work \
+            "$SCRIMP_IMAGE" \
+            mpiexec --oversubscribe -n 2 \
+              python -u tests/test_sloshing_sparse_mpi_algebraic.py \
+                --mesh-size 0.1 \
+            2>&1 | tee sloshing-sparse-mpi-gmres-mesh01.log
+          grep -q 'PASS_SLOSHING_SPARSE_MPI_ALGEBRAIC ranks=2' \
+            sloshing-sparse-mpi-gmres-mesh01.log
       - name: Retain native numerical evidence and GIF for review
         if: always()
         uses: actions/upload-artifact@v4
