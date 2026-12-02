@@ -32,8 +32,14 @@ class WeakMassLowering(unittest.TestCase):
         scalar=lower("1/h*Test_h",("h",))
         self.assertIn("Diff((1/h),h,",scalar)
         lump=lower("WallInertia*om*Test_om/A",("om",))
-        self.assertIn("Diff((WallInertia*om),om,",lump)
-        self.assertIn("*Test_om/A",lump)
+        self.assertIn("Diff(((WallInertia*om)/A),om,",lump)
+        self.assertIn("*Test_om",lump)
+        self.assertNotIn("Test_om/A",lump)
+
+    def test_state_dependent_normalization_is_differentiated(self):
+        expression = lower("om*om*Test_om/om", ("om",))
+        self.assertIn("Diff(((om*om)/om),om,", expression)
+        self.assertNotIn("Test_om/om", expression)
 
     def test_independent_selected_variables(self):
         expression=lower("h*p.Test_p",("p","h"))

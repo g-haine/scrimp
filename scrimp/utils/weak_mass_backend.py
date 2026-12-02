@@ -9,9 +9,9 @@
 """Guarded, opt-in GetFEM weak mass residual and exact Newton tangent.
 
 Only a complete set of simple nonlinear flow dt bricks with explicit
-FE-state dt_variables is supported. Anything else uses the qualified
-matrix+FD path, including lumped/global rate variables and unannotated
-legacy dt bricks. No special physics or individual state names are used.
+dt_variables is supported, including ordinary FE states and global
+single-DOF lumped states. Localized FE/boundary rates and unannotated
+legacy bricks still use the qualified matrix/FD fallback. No special physics or individual state names are used.
 
 For each eligible primitive Q, assemble the weak action
     R = DQ(z)[P zdot]
@@ -61,26 +61,30 @@ class SimpleWeakMassBackend:
             )
             if expression is None:
                 return None
-            # A normal FE state is required. All unsupported global
-            # or localized data retain the original matrix path.
+            # Match GetFEM's actual unknown representation: a global
+            # lumped state has one algebraic coefficient and NO meshfem;
+            # ordinary FE states have a meshfem. The lowerer carries
+            # trailing scalar normalizations into the coefficient
+            # BEFORE Diff, preserving derivatives of any denominator.
             for name in names:
                 if name in selected:
                     continue
                 try:
-                    mf = model.mesh_fem_of_variable(name)
                     start, count = model.interval_of_variable(name)
                     start, count = int(start), int(count)
-                    if count <= 0 or int(mf.nbdof()) != count:
+                    if count <= 0:
                         return None
+                    if name in system.lumped_variables:
+                        if count != 1:
+                            return None
+                        mf = None
+                    else:
+                        mf = model.mesh_fem_of_variable(name)
+                        if int(mf.nbdof()) != count:
+                            return None
                 except (ValueError, KeyError, RuntimeError, TypeError):
                     return None
                 selected[name] = (mf, start, count)
-            # Normalization after Test_* may depend on ANY GetFEM
-            # algebraic unknown, not just a dynamic state. Until its
-            # data-vs-unknown type is proven, fall back conservatively.
-            suffix = brick.get_form().split("Test_", 1)[-1]
-            if "/" in suffix:
-                return None
             forms.append(_BrickForm(brick, expression))
         reserved = {cls.SHIFT_NAME}
         for name in selected:
@@ -98,12 +102,22 @@ class SimpleWeakMassBackend:
         self.scratch = system.nl_mass.duplicate(copy=True)
         for name, (mf, _, count) in self.selected.items():
             zero = np.zeros(count)
-            system.gf_model.add_initialized_fem_data(
-                self.RATE_PREFIX + name, mf, zero
-            )
-            system.gf_model.add_initialized_fem_data(
-                self.BASE_PREFIX + name, mf, zero
-            )
+            if mf is None:
+                # A global scalar rate/base is a GetFEM initialized
+                # DATA value: no fabricated FEM or boundary measure.
+                system.gf_model.add_initialized_data(
+                    self.RATE_PREFIX + name, zero
+                )
+                system.gf_model.add_initialized_data(
+                    self.BASE_PREFIX + name, zero
+                )
+            else:
+                system.gf_model.add_initialized_fem_data(
+                    self.RATE_PREFIX + name, mf, zero
+                )
+                system.gf_model.add_initialized_fem_data(
+                    self.BASE_PREFIX + name, mf, zero
+                )
         system.gf_model.add_initialized_data(self.SHIFT_NAME, [0.])
 
     def _set_data(self, zd, shift):

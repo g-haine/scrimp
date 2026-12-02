@@ -77,6 +77,12 @@ def lower_simple_selective_mass(
     join,test,normalization=(
         match["op"], match["test"], match["normalization"]
     )
+    # Move a trailing scalar normalization INTO the differentiated
+    # coefficient, not after Test_*. This retains the product rule even
+    # when the denominator is a GetFEM model unknown (or a macro of it).
+    # Eg. Q=om**2*Test_om/A -> D(om**2/A), not D(om**2)/A.
+    if normalization:
+        coefficient = f"({coefficient}){normalization}"
     derivatives=[]
     for var in dt_variables:
         rate=f"{rate_prefix}{var}"
@@ -84,7 +90,7 @@ def lower_simple_selective_mass(
         direction=f"({rate}+{shift_name}*({var}-{base}))"
         derivatives.append(
             f"(Diff(({coefficient}),{var},{direction})"
-            f"{join}Test_{test}{normalization})"
+            f"{join}Test_{test})"
         )
     result=" + ".join(derivatives)
     return f"-({result})" if flow else f"({result})"
