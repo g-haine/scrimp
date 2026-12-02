@@ -44,7 +44,8 @@ def distributed_vector(template, values):
     return out
 
 
-def build_system(mesh_dir, *, mixed_mass=False, h_mass_form=None, mesh_size=.35):
+def build_system(mesh_dir, *, mixed_mass=False, h_mass_form=None,
+                 mesh_size=.35, lumped_mass=False):
     sys = S.DPHS("real")
     sys.set_domain(S.Domain(
         "Rectangle", {"L": 1., "l": .5, "h": float(mesh_size)},
@@ -58,6 +59,19 @@ def build_system(mesh_dir, *, mixed_mass=False, h_mass_form=None, mesh_size=.35)
     sys.add_costate(S.CoState("e_p", "velocity effort", p))
     sys.add_FEM(S.FEM("h", 1, FEM="CG"))
     sys.add_FEM(S.FEM("p", 1, FEM="CG"))
+    if lumped_mass:
+        # A true GetFEM global (not FEM) state; this is the model class
+        # of the lumped 'om' mass reported by the independent team.
+        om = S.State("om", "global rotational moment", "lumped")
+        sys.add_state(om)
+        sys.add_costate(S.CoState("e_om", "angular velocity", om))
+        sys.add_lumped_port("om")
+        sys.gf_model.add_macro("ell", "1.0")
+        sys.add_brick(S.Brick(
+            "M_om", "om*om*Test_om/ell", [1],
+            dt=True, linear=False, position="flow",
+            dt_variables=("om",),
+        ))
     if mixed_mass:
         # A second nonlinear mass brick with an INDEPENDENT selector:
         # Q_h=h*h, dt_variables=(h,), alongside Q_p=h*p, selector (p,).
@@ -75,6 +89,8 @@ def build_system(mesh_dir, *, mixed_mass=False, h_mass_form=None, mesh_size=.35)
     ))
     sys.set_initial_value("h", "2.")
     sys.set_initial_value("p", "[1., -0.5]")
+    if lumped_mass:
+        sys.set_initial_value("om", 1.5)
     sys.set_time_scheme(
         ts_type="cn", t_0=0., t_f=.01, dt=.01, dt_save=.01,
         init_step=False, ts_adapt_type="none",
@@ -121,6 +137,7 @@ def main():
     )
     try:
         mixed = os.environ.get("SCRIMP_PARTIAL_MASS_MIXED") == "1"
+        lumped = os.environ.get("SCRIMP_ISSUE39_LUMPED_MASS") == "1"
         mass_case = os.environ.get("SCRIMP_ISSUE39_MASS_CASE", "polynomial")
         assert mass_case in ("polynomial", "rational")
         sys = build_system(
@@ -128,6 +145,7 @@ def main():
             h_mass_form=(
                 "1/h*Test_h" if mixed and mass_case == "rational" else None
             ),
+            lumped_mass=lumped,
         )
         n = int(sys.gf_model.nbdof())
         h_start, h_count = map(int, sys.gf_model.interval_of_variable("h"))
@@ -179,9 +197,15 @@ def main():
         # Production IFunction/IJacobian finite-difference test:
         # F(z +/- eps v, zd +/- eps shift v) vs J(z,zd,shift)v.
         zd = hdot + pdot
+        if lumped:
+            i, count = map(int, sys.gf_model.interval_of_variable("om"))
+            assert count == 1
+            zd[i] = 0.19
         v = np.zeros(n)
         v[hidx] = .031
         v[pidx] = -.023
+        if lumped:
+            v[i] = .045
         shift = .6
         eps = 2.e-6
         template = sys.rhs
@@ -297,6 +321,7 @@ def main():
                 print(
                     "PASS_ISSUE39_WEAK_MASS_PRODUCTION_CALLBACKS "
                     f"case={mass_case} ranks={mpi.size} dofs={n} "
+                    f"lumped={int(lumped)} "
                     f"residual={residual_error:.12e} "
                     f"jacobian_fd={jacobian_error:.12e} "
                     f"jacobian_vs_legacy={legacy_jacobian_difference:.12e} "

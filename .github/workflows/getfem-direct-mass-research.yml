@@ -67,6 +67,24 @@ jobs:
                 "issue39-production-weak-${case}-${ranks}.log"
             done
           done
+      - name: Native mixed FE plus global lumped nonlinear mass
+        run: |
+          set -euo pipefail
+          for ranks in 1 2; do
+            docker run --rm --user "$(id -u):$(id -g)" \
+              -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+              -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 \
+              -e SCRIMP_PARTIAL_MASS_MIXED=1 \
+              -e SCRIMP_ISSUE39_OPT_IN_WEAK=1 \
+              -e SCRIMP_ISSUE39_LUMPED_MASS=1 \
+              -v "$PWD:/work:rw" -w /work \
+              "$SCRIMP_IMAGE" \
+              mpiexec --oversubscribe -n "$ranks" \
+                python -u sandbox/probe_partial_dt_mass_native.py \
+              2>&1 | tee "issue39-fe-lumped-weak-${ranks}.log"
+            grep -q "PASS_ISSUE39_WEAK_MASS_PRODUCTION_CALLBACKS .*lumped=1" \
+              "issue39-fe-lumped-weak-${ranks}.log"
+          done
       - name: Short genuine CN full-TS A/B on constrained SWE tank
         run: |
           set -euo pipefail
@@ -109,5 +127,6 @@ jobs:
             issue39-production-weak-*.log
             issue39-weak-full-ts-*.log
             issue39-callback-bench-*.log
+            issue39-fe-lumped-weak-*.log
           if-no-files-found: warn
           retention-days: 7
