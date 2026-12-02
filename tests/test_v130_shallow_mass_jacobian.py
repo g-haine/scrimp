@@ -134,7 +134,14 @@ class TestMassJacobianQualification(unittest.TestCase):
         self.assertIn(
             "self._add_nonlinear_mass_hessian_fd(t, z, zd, target)",s
         )
-        self.assertIn("target.axpy(sig, self.tangent_mass",s)
+        # The default stays the original matrix/FD backend. The
+        # exact GetFEM weak mass route is strictly opt-in and must
+        # preserve the original tangent_mass branch for all other cases.
+        self.assertIn('"SCRIMP_NONLINEAR_MASS_WEAK", "0"', s)
+        self.assertIn("if not self.linear_mass and weak_mass is None:", s)
+        self.assertIn(
+            "self.mass if weak_mass is not None else self.tangent_mass", s
+        )
         source=PROBE.read_text(encoding="utf-8")
         self.assertIn(
             'examples/shallow_water.py',source
