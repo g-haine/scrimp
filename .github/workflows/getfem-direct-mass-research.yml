@@ -11,6 +11,7 @@ on:
       - "scrimp/utils/weak_mass_backend.py"
       - "scrimp/dphs.py"
       - "tests/test_weak_mass_full_ts.py"
+      - "sandbox/bench_issue39_callbacks.py"
       - "tests/test_weak_mass_expression.py"
       - ".github/workflows/getfem-direct-mass-research.yml"
   workflow_dispatch:
@@ -25,7 +26,7 @@ jobs:
       SCRIMP_IMAGE: ghcr.io/g-haine/scrimp:1.3.1
     steps:
       - uses: actions/checkout@v4
-      - run: python -m py_compile sandbox/probe_v131_exact_partial_mass_weak.py sandbox/probe_partial_dt_mass_native.py scrimp/utils/weak_mass_backend.py tests/test_weak_mass_full_ts.py
+      - run: python -m py_compile sandbox/probe_v131_exact_partial_mass_weak.py sandbox/probe_partial_dt_mass_native.py scrimp/utils/weak_mass_backend.py tests/test_weak_mass_full_ts.py sandbox/bench_issue39_callbacks.py
       - run: python -m unittest -v tests.test_weak_mass_expression
       - run: docker pull "$SCRIMP_IMAGE"
       - name: Compare exact GetFEM Diff weak mass with current SCRIMP mass
@@ -82,6 +83,23 @@ jobs:
             grep -q "PASS_ISSUE39_WEAK_MASS_FULL_TS ranks=$ranks" \
               "issue39-weak-full-ts-${ranks}.log"
           done
+      - name: A/B performance of the genuine production mass callbacks
+        run: |
+          set -euo pipefail
+          for ranks in 1 2; do
+            docker run --rm --user "$(id -u):$(id -g)" \
+              -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+              -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 \
+              -e MPLBACKEND=Agg \
+              -v "$PWD:/work:rw" -w /work \
+              "$SCRIMP_IMAGE" \
+              mpiexec --oversubscribe -n "$ranks" \
+                python -u sandbox/bench_issue39_callbacks.py \
+                  --mesh-size 0.1 --repetitions 15 \
+              2>&1 | tee "issue39-callback-bench-${ranks}.log"
+            grep -q "PASS_ISSUE39_NATIVE_CALLBACK_BENCHMARK" \
+              "issue39-callback-bench-${ranks}.log"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -90,5 +108,6 @@ jobs:
             issue39-direct-getfem-*.log
             issue39-production-weak-*.log
             issue39-weak-full-ts-*.log
+            issue39-callback-bench-*.log
           if-no-files-found: warn
           retention-days: 7
