@@ -1774,6 +1774,37 @@ class DPHS:
             return
         self._freeze_explicit_rhs(ts.getTime(), ts.getSolution())
 
+    def _opt_in_weak_mass_backend(self):
+        """Guarded direct weak time-brick path; no effect by default.
+
+        The algebraic initializer must inspect the assembled mass
+        matrix. Never bypass it during consistency initialization.
+        """
+        mode = os.environ.get(
+            "SCRIMP_NONLINEAR_MASS_WEAK", "0"
+        ).strip().lower()
+        if mode not in ("0", "1"):
+            raise ValueError("SCRIMP_NONLINEAR_MASS_WEAK must be 0 or 1")
+        if (mode == "0" or self.linear_mass
+                or getattr(self, "_profile_phase", None) == "initial"
+                or os.environ.get(
+                    "SCRIMP_NONLINEAR_RESIDUAL_FORM", "direct_getfem"
+                ).strip().lower() != "direct_getfem"
+                or os.environ.get(
+                    "SCRIMP_NONLINEAR_MASS_JACOBIAN", "finite_difference"
+                ).strip().lower() != "finite_difference"):
+            return None
+        if not getattr(self, "_weak_mass_backend_checked", False):
+            from scrimp.utils.weak_mass_backend import SimpleWeakMassBackend
+            self._weak_mass_backend = SimpleWeakMassBackend.try_create(self)
+            self._weak_mass_backend_checked = True
+            if self._weak_mass_backend is None and rank == 0:
+                logging.info(
+                    "SCRIMP_NONLINEAR_MASS_WEAK=1: unsupported mass "
+                    "primitive; using the existing matrix/FD fallback"
+                )
+        return self._weak_mass_backend
+
     def _selective_dt_mass_bricks(self):
         """Return all nonlinear dt bricks if some use partial time derivatives."""
         bricks = [
@@ -2053,7 +2084,8 @@ class DPHS:
         self._sync_lumped_trial_state(t, z)
         _mpi_trace("IFunction: Newton state synchronized")
         self._trace_newton_blocks("IFunction", t, z, zd)
-        if not self.linear_mass:
+        weak_mass = self._opt_in_weak_mass_backend()
+        if not self.linear_mass and weak_mass is None:
             self.assemble_nl_mass()
         nonlinear_form = os.environ.get(
             "SCRIMP_NONLINEAR_RESIDUAL_FORM", "direct_getfem"
@@ -2089,11 +2121,17 @@ class DPHS:
             # Validated on full viscous Saint-Venant 2D, 1/2 MPI ranks,
             # for independent z and zd perturbations.
             mass_matrix = (
-                self.mass if self.linear_mass else self.tangent_mass
+                self.mass if self.linear_mass or weak_mass is not None
+                else self.tangent_mass
             )
             mass_matrix.mult(zd, self.buffer)
             self.stiffness.multAdd(z, self.buffer, F)
             F.axpy(-1, self.rhs)
+            if weak_mass is not None:
+                with self.profiler.measure(
+                    f"{self._profile_phase}.getfem.weak_mass_action"
+                ):
+                    weak_mass.add_residual(zd, F)
             if any(
                 brick.get_position() == "source"
                 for brick in self.bricks.values()
@@ -2358,7 +2396,8 @@ class DPHS:
         self._sync_lumped_trial_state(t, z)
         _mpi_trace("IJacobian: Newton state synchronized")
         self._trace_newton_blocks("IJacobian", t, z, zd)
-        if not self.linear_mass:
+        weak_mass = self._opt_in_weak_mass_backend()
+        if not self.linear_mass and weak_mass is None:
             self.assemble_nl_mass()
         if not self.linear_stiffness:
             self.assemble_nl_stiffness()
@@ -2421,7 +2460,10 @@ class DPHS:
         self.tangent_stiffness.copy(target, structure=structure)
         _mpi_trace("IJacobian: after tangent -> Jacobian work matrix")
         _mpi_trace("IJacobian: before shift*mass AXPY")
-        target.axpy(sig, self.tangent_mass, structure=structure)
+        target.axpy(
+            sig, self.mass if weak_mass is not None else self.tangent_mass,
+            structure=structure,
+        )
 
         mass_mode = os.environ.get(
             "SCRIMP_NONLINEAR_MASS_JACOBIAN", "finite_difference"
@@ -2439,9 +2481,15 @@ class DPHS:
                     "The mass Hessian diagnostic requires "
                     "SCRIMP_NONLINEAR_RESIDUAL_FORM=direct_getfem"
                 )
-            _mpi_trace("IJacobian: before nonlinear mass Hessian FD")
-            self._add_nonlinear_mass_hessian_fd(t, z, zd, target)
-            _mpi_trace("IJacobian: after nonlinear mass Hessian FD")
+            if weak_mass is not None:
+                with self.profiler.measure(
+                    f"{self._profile_phase}.getfem.weak_mass_jacobian"
+                ):
+                    weak_mass.add_jacobian(zd, sig, target)
+            else:
+                _mpi_trace("IJacobian: before nonlinear mass Hessian FD")
+                self._add_nonlinear_mass_hessian_fd(t, z, zd, target)
+                _mpi_trace("IJacobian: after nonlinear mass Hessian FD")
 
         _mpi_trace("IJacobian: preconditioner assembled")
 
