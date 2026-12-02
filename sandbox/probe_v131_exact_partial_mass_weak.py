@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "sandbox"))
 
 from probe_partial_dt_mass_native import build_system
+from scrimp.utils.linalg import convert_gmm_to_petsc
 
 
 def real(values, label):
@@ -157,7 +158,41 @@ def run():
         # physical selective mass action, including TS shift.
         model.to_variables(initial.copy())
         matrix = gf.asm("generic",mim,2,expr,1,model)
-        exact=real(matrix.mult(variation),"exact GetFEM matrix action")
+        # Compare *distributed* PETSc operators. GetFEM generic matrix
+        # assembly on its own does not use PETSc ownership rules:
+        # the same qualified bridge must consolidate and partition the
+        # symbolic tangent before multiplying by a distributed vector.
+        scratch=system.tangent_mass.duplicate(copy=True)
+        try:
+            convert_gmm_to_petsc(
+                matrix,scratch,profiler=system.profiler,
+                profile_label="issue39.direct_weak.getfem_to_petsc",
+                distributed_coo_eligible=True,
+            )
+            dv=scratch.createVecRight()
+            jv=scratch.createVecLeft()
+            try:
+                lo,hi=dv.getOwnershipRange()
+                dv.setValues(
+                    np.arange(lo,hi,dtype=PETSc.IntType),
+                    variation[lo:hi],
+                )
+                dv.assemble()
+                scratch.mult(dv,jv)
+                start,end=jv.getOwnershipRange()
+                exact=np.zeros(n)
+                for first,last,part in mpi.allgather(
+                    (start,end,real(
+                        jv.getArray(readonly=True),
+                        "exact GetFEM distributed matrix action",
+                    ))
+                ):
+                    exact[first:last]=part
+            finally:
+                dv.destroy()
+                jv.destroy()
+        finally:
+            scratch.destroy()
         f_plus=mass_action(
             system,initial+eps*variation,rate+eps*shift*variation
         )
