@@ -262,8 +262,6 @@ def initialize_sparse_index_reduced_algebraic(system):
             improved = False
             for exponent in range(9):
                 damp = 2.**(-exponent)
-                trial = state_before.copy()
-                trial[owned_alg] += 0.  # keep collective algebraic ordering
                 z.setValues(
                     owned_alg, damp*corrections,
                     addv=PETSc.InsertMode.ADD_VALUES,
@@ -380,24 +378,56 @@ def initialize_sparse_index_reduced_algebraic(system):
             max_it=max(3000, 20*(n+len(alg)))
         )
         solver.setFromOptions()
+        # LSQR may report normal-equations convergence while the
+        # TRUE KKT residual is still too large. Defect correction must
+        # use the original sparse operator, never normal-equation
+        # estimates or an artificially relaxed acceptance threshold.
         solver.solve(augmented_rhs, augmented_solution)
         reason = int(solver.getConvergedReason())
+        iterations = int(solver.getIterationNumber())
         augmented_error_vec = keep(aug.createVecLeft())
+        correction = keep(aug.createVecRight())
+        rhs_norm = float(augmented_rhs.norm())
+        history_kkt = []
+        for refinement in range(5):
+            aug.mult(augmented_solution, augmented_error_vec)
+            augmented_error_vec.axpy(-1., augmented_rhs)
+            augmented_error = float(augmented_error_vec.norm())
+            history_kkt.append(augmented_error)
+            print(
+                f"SPARSE DAE augmented KKT residual refinement={refinement}: "
+                f"{augmented_error:.12e}, KSP reason={reason}, "
+                f"iterations={iterations}",
+                flush=True,
+            )
+            if reason <= 0 or augmented_error <= 1e-10*max(1.,rhs_norm):
+                break
+            # The next LSQR run solves K*correction=b-K*x.
+            # All refinement vectors are PETSc distributed.
+            augmented_error_vec.scale(-1.)
+            correction.set(0.)
+            solver.solve(augmented_error_vec, correction)
+            reason = int(solver.getConvergedReason())
+            iterations += int(solver.getIterationNumber())
+            augmented_solution.axpy(1., correction)
+        # Re-evaluate the residual after the final correction, since a
+        # stopped loop may still hold a negated correction RHS vector.
         aug.mult(augmented_solution, augmented_error_vec)
         augmented_error_vec.axpy(-1., augmented_rhs)
         augmented_error = float(augmented_error_vec.norm())
-        rhs_norm = float(augmented_rhs.norm())
         report.update({
             "sparse_augmented_dofs": n+len(alg),
             "sparse_augmented_nnz": int(aug.getInfo()["nz_used"]),
             "sparse_ksp_reason": reason,
-            "sparse_ksp_iterations": int(solver.getIterationNumber()),
+            "sparse_ksp_iterations": iterations,
+            "sparse_ksp_residual_history": history_kkt,
             "sparse_ksp_residual_l2": augmented_error,
         })
-        if reason <= 0 or augmented_error > 1e-9*max(1., rhs_norm):
+        if reason <= 0 or augmented_error > 1e-10*max(1., rhs_norm):
             raise InconsistentDAEInitialData(
-                "Sparse differentiated KKT unresolved: "
-                f"reason={reason}, ||Kx-b||={augmented_error:.9g}"
+                "Sparse differentiated KKT unresolved after native "
+                f"residual refinement: reason={reason}, "
+                f"||Kx-b||={augmented_error:.9g}"
             )
 
         # First n KKT coefficients encode native zdot. The following
