@@ -106,12 +106,14 @@ def run():
         model.add_initialized_data("issue39Shift",[shift])
 
         # Two independent selectors: Q_h=h² Test_h, Q_p=hp Test_p.
+        # SCRIMP negates bricks registered at position="flow" BEFORE
+        # GetFEM assembly; preserve that sign in the standalone pilot.
         # At z=base the shift term is identically zero, but its
         # GetFEM derivative contributes EXACTLY shift*DQ*P.
         expr=(
-            "Diff((h*h*Test_h),h,"
+            "-Diff((h*h*Test_h),h,"
             "(issue39Rate_h+issue39Shift*(h-issue39Base_h)))"
-            " + Diff((h*p.Test_p),p,"
+            " - Diff((h*p.Test_p),p,"
             "(issue39Rate_p+issue39Shift*(p-issue39Base_p)))"
         )
         model.set_time(0.)
