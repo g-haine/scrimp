@@ -75,12 +75,11 @@ class SimpleWeakMassBackend:
                 except (ValueError, KeyError, RuntimeError, TypeError):
                     return None
                 selected[name] = (mf, start, count)
-            # If test normalization contains ANY model unknown, its
-            # derivative cannot be dropped. Fail closed.
+            # Normalization after Test_* may depend on ANY GetFEM
+            # algebraic unknown, not just a dynamic state. Until its
+            # data-vs-unknown type is proven, fall back conservatively.
             suffix = brick.get_form().split("Test_", 1)[-1]
-            if "/" in suffix and any(
-                word.strip() in states for word in suffix.split("/")[1:]
-            ):
+            if "/" in suffix:
                 return None
             forms.append(_BrickForm(brick, expression))
         reserved = {cls.SHIFT_NAME}
