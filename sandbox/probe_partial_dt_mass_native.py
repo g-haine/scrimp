@@ -32,10 +32,10 @@ def distributed_vector(template, values):
     return out
 
 
-def build_system(mesh_dir, *, mixed_mass=False, h_mass_form=None):
+def build_system(mesh_dir, *, mixed_mass=False, h_mass_form=None, mesh_size=.35):
     sys = S.DPHS("real")
     sys.set_domain(S.Domain(
-        "Rectangle", {"L": 1., "l": .5, "h": .35},
+        "Rectangle", {"L": 1., "l": .5, "h": float(mesh_size)},
         mesh_output_dir=mesh_dir,
     ))
     h = S.State("h", "height", "scalar-field")

@@ -1,0 +1,48 @@
+name: Nonlinear mass — GetFEM direct weak action microbenchmark
+
+on:
+  push:
+    branches:
+      - research/sloshing-tank
+    paths:
+      - "sandbox/bench_issue39_mass_action.py"
+      - "sandbox/probe_partial_dt_mass_native.py"
+      - ".github/workflows/getfem-mass-action-bench-research.yml"
+  workflow_dispatch:
+
+jobs:
+  mass-action-bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    env:
+      SCRIMP_IMAGE: ghcr.io/g-haine/scrimp:1.3.1
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m py_compile sandbox/bench_issue39_mass_action.py
+      - run: docker pull "$SCRIMP_IMAGE"
+      - name: Time matrix assembly vs direct GetFEM residual action in MPI 1 and 2
+        run: |
+          set -euo pipefail
+          for ranks in 1 2; do
+            docker run --rm --user "$(id -u):$(id -g)" \
+              -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+              -e PYTHONPATH=/work \
+              -e OPENBLAS_NUM_THREADS=1 -e OMP_NUM_THREADS=1 \
+              -v "$PWD:/work:rw" -w /work \
+              "$SCRIMP_IMAGE" \
+              mpiexec --oversubscribe -n "$ranks" \
+                python -u sandbox/bench_issue39_mass_action.py \
+                  --mesh-size 0.1 --iterations 30 \
+              2>&1 | tee "issue39-mass-action-bench-${ranks}.log"
+            grep -q "PASS_ISSUE39_NATIVE_MASS_ACTION_BENCHMARK" \
+              "issue39-mass-action-bench-${ranks}.log"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: issue39-mass-action-bench
+          path: "issue39-mass-action-bench-*.log"
+          if-no-files-found: warn
+          retention-days: 7
