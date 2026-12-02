@@ -199,6 +199,21 @@ jobs:
             2>&1 | tee sloshing-sparse-mpi-gmres-mesh01.log
           grep -q 'PASS_SLOSHING_SPARSE_MPI_ALGEBRAIC ranks=2' \
             sloshing-sparse-mpi-gmres-mesh01.log
+      - name: Native structural SVD of the small accepted augmented KKT (diagnostic-only)
+        run: |
+          set -euo pipefail
+          for h in 0.25 0.1; do
+            docker run --rm --user "$(id -u):$(id -g)" \
+              -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
+              -e MPLBACKEND=Agg -e OMP_NUM_THREADS=1 \
+              -e OPENBLAS_NUM_THREADS=1 \
+              -v "$PWD:/work:rw" -w /work \
+              "$SCRIMP_IMAGE" \
+              python -u tests/test_dae_native_kkt_gauge.py --mesh-size "$h" \
+              2>&1 | tee "dae-native-kkt-gauge-${h}.log"
+            grep -q "PASS_DAE_NATIVE_KKT_GAUGE_ANALYSIS h=$h" \
+              "dae-native-kkt-gauge-${h}.log"
+          done
       - name: Retain native numerical evidence and GIF for review
         if: always()
         uses: actions/upload-artifact@v4
@@ -209,6 +224,7 @@ jobs:
             sloshing-semidiscrete-audit.log
             sloshing-generic-algebraic-audit.log
             sloshing-sparse-mpi-*.log
+            dae-native-kkt-gauge-*.log
             sandbox/outputs/sloshing_ci/
             sandbox/outputs/sloshing_ci_closed/
           if-no-files-found: warn
