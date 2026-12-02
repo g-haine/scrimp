@@ -121,8 +121,17 @@ def run():
                       "direct weak mass")
         previous=mass_action(system,initial,rate)
         errF=float(np.linalg.norm(direct-previous))
+        for name in ("h","p"):
+            block=intervals[name]
+            a,b=direct[block],previous[block]
+            print(f"ISSUE39 block {name}: ||Diff||={np.linalg.norm(a):.12e} "
+                  f"||PETSc||={np.linalg.norm(b):.12e} "
+                  f"||Diff-PETSc||={np.linalg.norm(a-b):.12e} "
+                  f"||Diff+PETSc||={np.linalg.norm(a+b):.12e}",flush=True)
         print(f"ISSUE39 direct residual: n={n}, MPI={mpi.size}, "
-              f"||DiffQ - MPzd||={errF:.12e}",flush=True)
+              f"||DiffQ - MPzd||={errF:.12e} "
+              f"||Diff||={np.linalg.norm(direct):.9e} "
+              f"||PETSc||={np.linalg.norm(previous):.9e}",flush=True)
         assert errF < 1e-10*max(1.,np.linalg.norm(previous)),errF
 
         # Assembly of order 2 = GetFEM exact tangent; no finite
