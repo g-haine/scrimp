@@ -1,7 +1,7 @@
 # SCRIMP - Simulation and ContRol of Interactions in Multi-Physics
 #
 # Copyright (C) 2015-2026 ISAE-SUPAERO -- GNU GPLv3
-# 
+#
 # See the LICENSE file for license information.
 #
 # github: https://github.com/g-haine/scrimp
@@ -17,12 +17,24 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
+from unittest.mock import patch
 
 import numpy as np
 from mpi4py import MPI
 from petsc4py import PETSc
+
+# Native sandbox scripts must load the checked-out source, never the
+# image's installed wheel. Otherwise the tests miss the proposed patch.
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 import scrimp as S
+
+if Path(S.__file__).resolve().parents[1] != ROOT:
+    raise RuntimeError(
+        f"Native SCRIMP probe imported {S.__file__} instead of {ROOT}"
+    )
 
 
 def distributed_vector(template, values):
@@ -32,10 +44,11 @@ def distributed_vector(template, values):
     return out
 
 
-def build_system(mesh_dir, *, mixed_mass=False):
+def build_system(mesh_dir, *, mixed_mass=False, h_mass_form=None,
+                 mesh_size=.35, lumped_mass=False):
     sys = S.DPHS("real")
     sys.set_domain(S.Domain(
-        "Rectangle", {"L": 1., "l": .5, "h": .35},
+        "Rectangle", {"L": 1., "l": .5, "h": float(mesh_size)},
         mesh_output_dir=mesh_dir,
     ))
     h = S.State("h", "height", "scalar-field")
@@ -46,11 +59,24 @@ def build_system(mesh_dir, *, mixed_mass=False):
     sys.add_costate(S.CoState("e_p", "velocity effort", p))
     sys.add_FEM(S.FEM("h", 1, FEM="CG"))
     sys.add_FEM(S.FEM("p", 1, FEM="CG"))
+    if lumped_mass:
+        # A true GetFEM global (not FEM) state; this is the model class
+        # of the lumped 'om' mass reported by the independent team.
+        om = S.State("om", "global rotational moment", "lumped")
+        sys.add_state(om)
+        sys.add_costate(S.CoState("e_om", "angular velocity", om))
+        sys.add_lumped_port("om")
+        sys.gf_model.add_macro("ell", "1.0")
+        sys.add_brick(S.Brick(
+            "M_om", "om*om*Test_om/ell", [1],
+            dt=True, linear=False, position="flow",
+            dt_variables=("om",),
+        ))
     if mixed_mass:
         # A second nonlinear mass brick with an INDEPENDENT selector:
         # Q_h=h*h, dt_variables=(h,), alongside Q_p=h*p, selector (p,).
         sys.add_brick(S.Brick(
-            "M_h", "h*h*Test_h", [1], dt=True, linear=False,
+            "M_h", h_mass_form or "h*h*Test_h", [1], dt=True, linear=False,
             position="flow", dt_variables=("h",),
         ))
     else:
@@ -63,6 +89,8 @@ def build_system(mesh_dir, *, mixed_mass=False):
     ))
     sys.set_initial_value("h", "2.")
     sys.set_initial_value("p", "[1., -0.5]")
+    if lumped_mass:
+        sys.set_initial_value("om", 1.5)
     sys.set_time_scheme(
         ts_type="cn", t_0=0., t_f=.01, dt=.01, dt_save=.01,
         init_step=False, ts_adapt_type="none",
@@ -109,7 +137,16 @@ def main():
     )
     try:
         mixed = os.environ.get("SCRIMP_PARTIAL_MASS_MIXED") == "1"
-        sys = build_system(Path(work) / "mesh", mixed_mass=mixed)
+        lumped = os.environ.get("SCRIMP_ISSUE39_LUMPED_MASS") == "1"
+        mass_case = os.environ.get("SCRIMP_ISSUE39_MASS_CASE", "polynomial")
+        assert mass_case in ("polynomial", "rational")
+        sys = build_system(
+            Path(work) / "mesh", mixed_mass=mixed,
+            h_mass_form=(
+                "1/h*Test_h" if mixed and mass_case == "rational" else None
+            ),
+            lumped_mass=lumped,
+        )
         n = int(sys.gf_model.nbdof())
         h_start, h_count = map(int, sys.gf_model.interval_of_variable("h"))
         p_start, p_count = map(int, sys.gf_model.interval_of_variable("p"))
@@ -160,9 +197,15 @@ def main():
         # Production IFunction/IJacobian finite-difference test:
         # F(z +/- eps v, zd +/- eps shift v) vs J(z,zd,shift)v.
         zd = hdot + pdot
+        if lumped:
+            i, count = map(int, sys.gf_model.interval_of_variable("om"))
+            assert count == 1
+            zd[i] = 0.19
         v = np.zeros(n)
         v[hidx] = .031
         v[pidx] = -.023
+        if lumped:
+            v[i] = .045
         shift = .6
         eps = 2.e-6
         template = sys.rhs
@@ -209,6 +252,82 @@ def main():
         )
         if error > 2e-5:
             raise RuntimeError(f"Native nonlinear mass IJacobian error {error}")
+        if os.environ.get("SCRIMP_ISSUE39_OPT_IN_WEAK") == "1":
+            # Compare the NEW production IFunction/IJacobian callback
+            # against the OLD callback at the same nonzero (z,zd,sig).
+            # Explicitly ensure there are ZERO nonlinear mass matrix
+            # assemblies in either weak callback.
+            reference_f = residual(zdata, zd)
+            with patch.dict(
+                os.environ, {"SCRIMP_NONLINEAR_MASS_WEAK": "1"}
+            ):
+                with patch.object(
+                    sys, "assemble_nl_mass", wraps=sys.assemble_nl_mass
+                ) as assembled_mass:
+                    candidate_f = residual(zdata, zd)
+                    xweak = distributed_vector(template, zdata)
+                    dweak = distributed_vector(template, zd)
+                    jweak = sys.tangent_mass.duplicate(copy=True)
+                    tsweak = AuditTS()
+                    try:
+                        sys.IJacobian(
+                            tsweak, 0., xweak, dweak, shift, jweak, jweak
+                        )
+                        candidate_Jv = mat_action(jweak, v)
+                    finally:
+                        tsweak.ksp.destroy()
+                        xweak.destroy()
+                        dweak.destroy()
+                        jweak.destroy()
+                    print(
+                        "ISSUE39 native opt-in diagnosis: "
+                        f"mass_assemblies={assembled_mass.call_count} "
+                        f"weak_backend={type(getattr(sys, '_weak_mass_backend', None)).__name__} "
+                        f"weak_checked={getattr(sys, '_weak_mass_backend_checked', False)} "
+                        f"phase={getattr(sys, '_profile_phase', None)} "
+                        f"linear_mass={sys.linear_mass} "
+                        f"weak_env={os.environ.get('SCRIMP_NONLINEAR_MASS_WEAK')} "
+                        f"residual_mode={os.environ.get('SCRIMP_NONLINEAR_RESIDUAL_FORM')} "
+                        f"jac_mode={os.environ.get('SCRIMP_NONLINEAR_MASS_JACOBIAN')}",
+                        flush=True,
+                    )
+                    assert assembled_mass.call_count == 0, (
+                        "Weak IFunction/IJacobian unexpectedly assembled "
+                        "a nonlinear mass matrix"
+                    )
+                assert sys._weak_mass_backend is not None, (
+                    "Weak mass pilot silently fell back to matrices"
+                )
+            residual_error = float(np.linalg.norm(
+                candidate_f - reference_f
+            ))
+            jacobian_error = float(np.linalg.norm(
+                candidate_Jv - finite_diff
+            ))
+            legacy_jacobian_difference = float(np.linalg.norm(
+                candidate_Jv - Jv
+            ))
+            if residual_error > 1e-10:
+                raise RuntimeError(
+                    "Weak native IFunction disagreement: "
+                    f"{residual_error:.9e}"
+                )
+            if jacobian_error > 2e-7:
+                raise RuntimeError(
+                    "Weak native IJacobian directional disagreement: "
+                    f"{jacobian_error:.9e}"
+                )
+            if mpi.rank == 0:
+                print(
+                    "PASS_ISSUE39_WEAK_MASS_PRODUCTION_CALLBACKS "
+                    f"case={mass_case} ranks={mpi.size} dofs={n} "
+                    f"lumped={int(lumped)} "
+                    f"residual={residual_error:.12e} "
+                    f"jacobian_fd={jacobian_error:.12e} "
+                    f"jacobian_vs_legacy={legacy_jacobian_difference:.12e} "
+                    f"matrix_mass_assemblies={assembled_mass.call_count}",
+                    flush=True,
+                )
         if mpi.rank == 0:
             print(json.dumps({
                 "status": "PASS_PARTIAL_NONLINEAR_DT_NATIVE",

@@ -36,9 +36,9 @@ assert spec["env"]["TAG"] == "v1.3.1"
 assert "numpy>=1.24,<3" in source, "host NumPy is required by partial mass source tests"
 # With PyYAML YAML 1.1 the key 'on' may parse as Boolean True.
 trigger = spec.get("on", spec.get(True))
-assert "push" in trigger and trigger["push"]["branches"] == ["master"]
+assert set(trigger) == {"workflow_dispatch"}, trigger
 assert "workflow_dispatch" in trigger
-assert "setup.py" in trigger["push"]["paths"]
+assert "push" not in trigger
 for job_name, job in spec["jobs"].items():
     run_steps = [step["run"] for step in job["steps"] if "run" in step]
     assert len(run_steps) >= 3, job_name

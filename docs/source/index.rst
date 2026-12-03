@@ -116,6 +116,7 @@ User's guide
     initialization
     energy_and_power
     nonlinear_mass
+    v132_numerical_defaults
     explicit_bricks
     performance
     examples

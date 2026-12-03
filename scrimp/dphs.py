@@ -1,7 +1,7 @@
 # SCRIMP - Simulation and ContRol of Interactions in Multi-Physics
 #
 # Copyright (C) 2015-2026 ISAE-SUPAERO -- GNU GPLv3
-# 
+#
 # See the LICENSE file for license information.
 #
 # github: https://github.com/g-haine/scrimp
@@ -1774,6 +1774,37 @@ class DPHS:
             return
         self._freeze_explicit_rhs(ts.getTime(), ts.getSolution())
 
+    def _opt_in_weak_mass_backend(self):
+        """Use the guarded exact GetFEM mass path by default when supported.
+
+        The algebraic initializer must inspect the assembled mass
+        matrix. Never bypass it during consistency initialization.
+        """
+        mode = os.environ.get(
+            "SCRIMP_NONLINEAR_MASS_WEAK", "auto"
+        ).strip().lower()
+        if mode not in ("0", "1", "auto"):
+            raise ValueError("SCRIMP_NONLINEAR_MASS_WEAK must be 0, 1 or auto")
+        if (mode == "0" or self.linear_mass
+                or getattr(self, "_profile_phase", None) == "initial"
+                or os.environ.get(
+                    "SCRIMP_NONLINEAR_RESIDUAL_FORM", "direct_getfem"
+                ).strip().lower() != "direct_getfem"
+                or os.environ.get(
+                    "SCRIMP_NONLINEAR_MASS_JACOBIAN", "finite_difference"
+                ).strip().lower() != "finite_difference"):
+            return None
+        if not getattr(self, "_weak_mass_backend_checked", False):
+            from scrimp.utils.weak_mass_backend import SimpleWeakMassBackend
+            self._weak_mass_backend = SimpleWeakMassBackend.try_create(self)
+            self._weak_mass_backend_checked = True
+            if self._weak_mass_backend is None and mode == "1" and rank == 0:
+                logging.info(
+                    "Explicit exact-mass request: unsupported mass "
+                    "primitive; using the existing matrix/FD fallback"
+                )
+        return self._weak_mass_backend
+
     def _selective_dt_mass_bricks(self):
         """Return all nonlinear dt bricks if some use partial time derivatives."""
         bricks = [
@@ -2053,7 +2084,8 @@ class DPHS:
         self._sync_lumped_trial_state(t, z)
         _mpi_trace("IFunction: Newton state synchronized")
         self._trace_newton_blocks("IFunction", t, z, zd)
-        if not self.linear_mass:
+        weak_mass = self._opt_in_weak_mass_backend()
+        if not self.linear_mass and weak_mass is None:
             self.assemble_nl_mass()
         nonlinear_form = os.environ.get(
             "SCRIMP_NONLINEAR_RESIDUAL_FORM", "direct_getfem"
@@ -2089,11 +2121,17 @@ class DPHS:
             # Validated on full viscous Saint-Venant 2D, 1/2 MPI ranks,
             # for independent z and zd perturbations.
             mass_matrix = (
-                self.mass if self.linear_mass else self.tangent_mass
+                self.mass if self.linear_mass or weak_mass is not None
+                else self.tangent_mass
             )
             mass_matrix.mult(zd, self.buffer)
             self.stiffness.multAdd(z, self.buffer, F)
             F.axpy(-1, self.rhs)
+            if weak_mass is not None:
+                with self.profiler.measure(
+                    f"{self._profile_phase}.getfem.weak_mass_action"
+                ):
+                    weak_mass.add_residual(zd, F)
             if any(
                 brick.get_position() == "source"
                 for brick in self.bricks.values()
@@ -2358,7 +2396,8 @@ class DPHS:
         self._sync_lumped_trial_state(t, z)
         _mpi_trace("IJacobian: Newton state synchronized")
         self._trace_newton_blocks("IJacobian", t, z, zd)
-        if not self.linear_mass:
+        weak_mass = self._opt_in_weak_mass_backend()
+        if not self.linear_mass and weak_mass is None:
             self.assemble_nl_mass()
         if not self.linear_stiffness:
             self.assemble_nl_stiffness()
@@ -2421,7 +2460,10 @@ class DPHS:
         self.tangent_stiffness.copy(target, structure=structure)
         _mpi_trace("IJacobian: after tangent -> Jacobian work matrix")
         _mpi_trace("IJacobian: before shift*mass AXPY")
-        target.axpy(sig, self.tangent_mass, structure=structure)
+        target.axpy(
+            sig, self.mass if weak_mass is not None else self.tangent_mass,
+            structure=structure,
+        )
 
         mass_mode = os.environ.get(
             "SCRIMP_NONLINEAR_MASS_JACOBIAN", "finite_difference"
@@ -2439,9 +2481,15 @@ class DPHS:
                     "The mass Hessian diagnostic requires "
                     "SCRIMP_NONLINEAR_RESIDUAL_FORM=direct_getfem"
                 )
-            _mpi_trace("IJacobian: before nonlinear mass Hessian FD")
-            self._add_nonlinear_mass_hessian_fd(t, z, zd, target)
-            _mpi_trace("IJacobian: after nonlinear mass Hessian FD")
+            if weak_mass is not None:
+                with self.profiler.measure(
+                    f"{self._profile_phase}.getfem.weak_mass_jacobian"
+                ):
+                    weak_mass.add_jacobian(zd, sig, target)
+            else:
+                _mpi_trace("IJacobian: before nonlinear mass Hessian FD")
+                self._add_nonlinear_mass_hessian_fd(t, z, zd, target)
+                _mpi_trace("IJacobian: after nonlinear mass Hessian FD")
 
         _mpi_trace("IJacobian: preconditioner assembled")
 
@@ -3418,10 +3466,13 @@ class DPHS:
     def init_step(self):
         """Establish a DAE-consistent physical initial state.
 
-        The v1.3.0 default candidate `algebraic` projects only
-        algebraic variables while preserving prescribed differential
-        initial coefficients. It is linear-only; unsupported or
-        inconsistent initial data raise explicit errors.
+        The `algebraic` strategy projects algebraic variables while
+        preserving prescribed differential initial coefficients. The
+        qualified linear distributed path is unchanged. Nonlinear or
+        lumped index-one/two models use rank-revealing dense MPI=1
+        initialization on small systems and a distributed PETSc AIJ
+        sparse augmented KKT for MPI>1 or larger systems. Unsupported
+        higher-index cases are rejected; there is no pseudo fallback.
         Historical `pseudo` remains available by explicit request;
         it integrates a tiny pseudo-time PETSc TS and can move the
         differential coefficients. The alternative historical
@@ -3430,10 +3481,11 @@ class DPHS:
         `init_step_from_negative_time=True`. PETSc BDF2 bootstraps
         its history internally with a half-step (PETSc 3.21).
 
-        `init_step_ts_type=algebraic` directly projects only
-        algebraic variables with a distributed PETSc LSQR solve, and
-        performs no pseudo-time integration. Explicit historical
-        relaxation options remain available. Changing the default
+        `init_step_ts_type=algebraic` performs no pseudo-time integration.
+        Linear problems use the native distributed PETSc LSQR projector;
+        nonlinear/lumped index-one/two models use the guarded dense or
+        sparse index-reduced backend. See docs/DAE_INDEX_REDUCED_ALGEBRAIC.md.
+        Explicit historical relaxation options remain available. Changing the default
         is subject to an independent native and migration release gate;
         the main physical TS remains unchanged.
 
@@ -3445,7 +3497,45 @@ class DPHS:
         ).strip().lower()
         if init_type == "algebraic":
             with self.profiler.measure("initial.petsc.algebraic_projection"):
-                self.initialization_report = initialize_linear_algebraic(self)
+                if (self.linear_mass and self.linear_stiffness
+                        and not self.lumped_variables):
+                    # Preserve the qualified MPI linear-algebraic path.
+                    self.initialization_report = initialize_linear_algebraic(self)
+                else:
+                    # Keep the qualified dense MPI=1 reference for
+                    # small problems, use distributed sparse PETSc for
+                    # MPI>1 and larger problems. Explicit testing can
+                    # override the backend without changing the user
+                    # keyword init_step_ts_type='algebraic'.
+                    backend = os.environ.get(
+                        "SCRIMP_DAE_ALGEBRAIC_BACKEND", "auto"
+                    ).strip().lower()
+                    if backend not in ("auto", "dense", "sparse"):
+                        raise ValueError(
+                            "SCRIMP_DAE_ALGEBRAIC_BACKEND must be "
+                            "auto, dense or sparse"
+                        )
+                    if backend == "auto":
+                        backend = (
+                            "sparse"
+                            if (max_rank > 1
+                                or self.gf_model.nbdof() > 512)
+                            else "dense"
+                        )
+                    if backend == "sparse":
+                        from scrimp.utils.sparse_index_reduced_dae import (
+                            initialize_sparse_index_reduced_algebraic,
+                        )
+                        self.initialization_report = (
+                            initialize_sparse_index_reduced_algebraic(self)
+                        )
+                    else:
+                        from scrimp.utils.index_reduced_dae import (
+                            initialize_index_reduced_algebraic,
+                        )
+                        self.initialization_report = (
+                            initialize_index_reduced_algebraic(self)
+                        )
             if rank == 0:
                 result = self.initialization_report
                 logging.info(

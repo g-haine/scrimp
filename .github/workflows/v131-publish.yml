@@ -1,14 +1,8 @@
 name: SCRIMP v1.3.1 — qualify, publish and independently verify
 
-# Trigger on the release-metadata merge into master. Never on a draft
-# branch or a release-candidate Docker build. Publishes only after
-# all numerical/documentation/user-project gates have passed.
+# Historical v1.3.1 publication workflow.
+# Manual execution only; never republish v1.3.1 on newer releases.
 on:
-  push:
-    branches: [master]
-    paths:
-      - setup.py
-      - .github/workflows/v131-publish.yml
   workflow_dispatch:
 
 concurrency:

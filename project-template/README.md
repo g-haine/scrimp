@@ -13,26 +13,27 @@ Changing a simulation **never rebuilds** the SCRIMP Docker image.
 - **With native Conda:** SCRIMP and dependencies instead live in your
   activated Conda environment; this project directory stays the same.
 
-## Default: precompiled Docker image (SCRIMP v1.3.1)
+## Default: precompiled Docker image (SCRIMP v1.3.2)
 
-The Linux/AMD64 release image is `ghcr.io/g-haine/scrimp:1.3.1`,
-built from the already-qualified v1.3.0 native dependencies with the
-nonlinear partial-time mass correction. Use the immutable digest published
-in the GitHub Release when strict reproducibility is required.
-Windows/macOS and ARM64 compatibility remain best-effort rather than
-independently qualified. After the release is visible, pull:
+The project's Dev Container points to `ghcr.io/g-haine/scrimp:1.3.2`.
+**Do not pull this tag until the v1.3.2 GitHub Release is public.**
+Until then, use the stable `ghcr.io/g-haine/scrimp:1.3.1`
+and its matching v1.3.1 project ZIP.
+
+After publication, download `scrimp-project-template-v1.3.2.zip`
+from the [v1.3.2 Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.2)
+and run:
 
 ```bash
-docker pull ghcr.io/g-haine/scrimp:1.3.1
+docker pull ghcr.io/g-haine/scrimp:1.3.2
 ```
 
-The version-matched `scrimp-project-template-v1.3.1.zip` from the
-[GitHub v1.3.1 Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.1)
-selects this exact Docker image in `.devcontainer/devcontainer.json`.
-New projects generated from these v1.3.1 sources select the same image
-unless `--image IMAGE:TAG` is used. **Existing independent projects
-are never silently rewritten.** Users whose nonlinear brick must
-represent `h*d_t(p)` should add `dt_variables=("p",)` explicitly.
+The container provides GetFEM, complex PETSc/SLEPc, MUMPS, MPI and
+SCRIMP. Windows/macOS and ARM64 are best effort; Linux/AMD64 is the
+qualified target. The `--image IMAGE:TAG` generator option overrides
+the default for an independent project. Existing user projects are not
+silently modified. Models with partial nonlinear time derivatives must
+continue to specify the physically correct `dt_variables` selector.
 
 ## Option B: Docker image built locally
 

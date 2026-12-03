@@ -222,14 +222,11 @@ class TestDefaultMigration(unittest.TestCase):
                     source.count('init_step_ts_type="pseudo"'), expected
                 )
 
-    def test_legacy_benchmark_and_lumped_sandbox_explicit(self):
-        for path in (
-            "sandbox/bench_acoustic_2d.py",
-            "sandbox/sloshing_tank.py",
-        ):
-            with self.subTest(path=path):
-                src=(ROOT / path).read_text(encoding="utf-8")
-                self.assertIn('init_step_ts_type="pseudo"', src)
+    def test_legacy_benchmark_explicit(self):
+        src = (ROOT / "sandbox/bench_acoustic_2d.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('init_step_ts_type="pseudo"', src)
 
     def test_gui_script_generator_does_not_duplicate_strategy(self):
         src=(ROOT / "scrimp/utils/GUI.py").read_text(

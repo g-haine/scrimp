@@ -44,8 +44,11 @@ class HWCNdtRefinementV130(unittest.TestCase):
         spec.loader.exec_module(cls.verify)
 
     def test_unchanged_canonical_mesh_and_original_CrankNicolson(self):
-        self.assertIn('S.Domain("Concentric", {"R": 1.0, "r": 0.6, "h": 0.05})',
-                      self.example)
+        self.assertRegex(
+            self.example,
+            r'S\.Domain\(\s*"Concentric"\s*,\s*'
+            r'\{"R":\s*1\.0,\s*"r":\s*0\.6,\s*"h":\s*0\.05\}',
+        )
         self.assertIn('ts_type="cn"',self.example)
         self.assertIn('init_step_ts_type="algebraic"',self.example)
         self.assertIn("physics_only=True",self.probe)

@@ -8,6 +8,19 @@ The main objective of a **structure-preserving discretization** in the port-Hami
 
 **See the website for more information and documentation: https://g-haine.github.io/scrimp/**
 
+## SCRIMP v1.3.2 — consistent DAEs and exact weak-mass defaults
+
+SCRIMP v1.3.2 extends the default consistent algebraic initializer to
+qualified nonlinear and global-DOF DAEs. Supported selective nonlinear
+mass bricks now prefer an exact GetFEM weak mass action and Newton
+tangent, avoiding numerical mass-Hessian finite differences. Complex
+or unqualified weak forms retain the historical matrix/FD fallback;
+there is no unconditional claim of exact tangents for all GWFL models.
+
+The v1.3.2 release has bounded local numerical and packaging acceptance;
+check the official GitHub Release and its immutable OCI digest before using
+the published artifacts. See [the numerical defaults and limitations](docs/source/v132_numerical_defaults.rst).
+
 ## SCRIMP v1.3.1: nonlinear partial-time mass correction
 
 SCRIMP **v1.3.1** contains an important numerical correctness fix.
@@ -18,8 +31,8 @@ only `h*d_t(p)`, use the new explicit selector
 the previous interpretation for backwards compatibility: **affected
 user weak bricks require an explicit migration**.
 
-Use the [v1.3.1 GitHub Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.1)
-and its matching Docker image **once the published release is verified**.
+The [v1.3.1 GitHub Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.1)
+and its matching Docker image are already public.
 The previous [v1.3.0 release](https://github.com/g-haine/scrimp/releases/tag/v1.3.0)
 and its image remain immutable. Consult the
 [mathematical and migration guide](docs/source/nonlinear_mass.rst),
@@ -38,28 +51,29 @@ direction of a physical boundary control.
 See the [SCRIMP matrix notation and sign-check guide](docs/source/getfem_gwfl.rst)
 and the [official GetFEM GWFL documentation ("Explicit matrices")](https://getfem.org/userdoc/gasm_high.html#explicit-matrices).
 
-# Installation — Docker first, SCRIMP v1.3.1
+# Installation — Docker first, SCRIMP v1.3.2
 
-The recommended installation is the precompiled Docker image
-`ghcr.io/g-haine/scrimp:1.3.1`, using the qualified GetFEM 5.5,
-complex PETSc/SLEPc, MUMPS and MPI numerical stack retained from
-v1.3.0. User simulations and output files live in a **separate
-local project**, not in the Docker image or SCRIMP source tree.
+**Check the public v1.3.2 GitHub Release before using its image.** If the
+release is not yet public, continue using the qualified
+`ghcr.io/g-haine/scrimp:1.3.1` image
+and the [v1.3.1 GitHub Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.1).
+The v1.3.2 release will keep Docker as the default installation method,
+with GetFEM 5.5, complex PETSc/SLEPc, MUMPS and MPI. Native Conda remains
+an alternative for existing advanced installations.
 
-**For version v1.3.1**, download
-`scrimp-project-template-v1.3.1.zip` from the
-[GitHub v1.3.1 Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.1),
-once published. It selects the matching image explicitly. Install
-Docker and optionally VS Code with the **Dev Containers** extension,
-then execute:
+**After the v1.3.2 release is published**, download the matching
+`scrimp-project-template-v1.3.2.zip` from the
+[GitHub v1.3.2 Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.2).
+The archive will select `ghcr.io/g-haine/scrimp:1.3.2` in its
+Dev Container configuration. Pull the released image:
 
 ```bash
-docker pull ghcr.io/g-haine/scrimp:1.3.1
+docker pull ghcr.io/g-haine/scrimp:1.3.2
 ```
 
-Open the extracted project in VS Code with **Dev Containers: Reopen
-in Container**, or launch it directly with Docker. In its terminal,
-run the genuine oscillator and an independent MPI startup check:
+Open the extracted **independent** project in VS Code with
+**Dev Containers: Reopen in Container**, or start the image with a
+read-write mount of that project. Inside the container:
 
 ```bash
 python simulations/first_simulation.py
@@ -67,24 +81,21 @@ mpiexec -n 2 python simulations/mpi_check.py
 ```
 
 The oscillator writes `outputs/oscillator.csv` **on the host**;
-the second command tests MPI initialization, not PDE physical parity.
-The v1.3.1 release qualification additionally includes native real
-Saint-Venant BDF2 integrations in MPI1/MPI2.
-
-**Previous v1.3.0 release (27 November 2026):** the unchanged
-[GitHub Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.0)
-provides the public `ghcr.io/g-haine/scrimp:1.3.0` image
-(immutable digest
-`sha256:737f58f12475723c0924f25528a0794a767fe6051dbecbd80a194d3b15eb3f01`).
-It is not the recommended version for models requiring selected nonlinear
-time-mass derivatives, but remains available for reproducibility.
-
-For volume permissions, independent project setup and further options,
-see the [installation guide](docs/source/install.rst),
-[VS Code first-project guide](docs/source/vscode.rst) and
-[v1.3.1 release qualification](docs/V131_NONLINEAR_DT_RELEASE_GATE.md).
-Linux/Ubuntu AMD64 is the qualified platform; Windows, macOS and ARM64
+the second command checks MPI startup, not PDE physical parity.
+The image is qualified on Linux/Ubuntu AMD64; Windows, macOS and ARM64
 remain best effort.
+
+**Previous releases:** the [v1.3.1 release](https://github.com/g-haine/scrimp/releases/tag/v1.3.1)
+introduced the required explicit `dt_variables` selector for partial
+nonlinear time derivatives. The [v1.3.0 release](https://github.com/g-haine/scrimp/releases/tag/v1.3.0)
+and its image (digest
+`sha256:737f58f12475723c0924f25528a0794a767fe6051dbecbd80a194d3b15eb3f01`)
+remain immutable for reproducibility.
+
+For solver semantics and migration limits, see the
+[v1.3.2 numerical defaults](docs/source/v132_numerical_defaults.rst);
+for project setup see the [installation guide](docs/source/install.rst)
+and [VS Code guide](docs/source/vscode.rst).
 
 ## Alternative: native Conda (existing installations and advanced users)
 
