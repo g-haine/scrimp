@@ -8,6 +8,19 @@ The main objective of a **structure-preserving discretization** in the port-Hami
 
 **See the website for more information and documentation: https://g-haine.github.io/scrimp/**
 
+## SCRIMP v1.3.2 — numerical release candidate (not yet published)
+
+The candidate extends the default consistent algebraic initializer to
+qualified nonlinear and global-DOF DAEs. Supported selective nonlinear
+mass bricks now prefer an exact GetFEM weak mass action and Newton
+tangent, avoiding numerical mass-Hessian finite differences. Complex
+or unqualified weak forms retain the historical matrix/FD fallback;
+there is no unconditional claim of exact tangents for all GWFL models.
+
+This candidate is tested locally first. The stable public version remains
+v1.3.1 until the v1.3.2 acceptance gates and release publication complete.
+See [the candidate numerical guide](docs/source/v132_numerical_defaults.rst).
+
 ## SCRIMP v1.3.1: nonlinear partial-time mass correction
 
 SCRIMP **v1.3.1** contains an important numerical correctness fix.

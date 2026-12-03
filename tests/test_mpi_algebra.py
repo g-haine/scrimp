@@ -50,6 +50,10 @@ def _partial_dphs():
     instance = object.__new__(DPHS)
     instance.profiler = TimingProfiler(enabled=False)
     instance._profile_phase = "test"
+    instance.bricks = {}
+    instance._matrix_memory_mode = "legacy"
+    instance._explicit_rhs = None
+    instance._explicit_rhs_ready = False
     return instance
 
 
@@ -79,6 +83,22 @@ class FakeGetFEMDistributedMatrix:
 
     def csc_val(self):
         return self.values
+
+
+def _matrix_jacobian_test_ts():
+    """Minimal real PETSc TS for matrix-only IJacobian unit tests.
+
+    Use a non-LU PC: these tests validate J = K + shift*M and A/P
+    copying, not MUMPS reuse (qualified separately with actual TS).
+    """
+    ts = PETSc.TS().create(comm=COMM)
+    try:
+        ts.setType("beuler")
+        ts.getSNES().getKSP().getPC().setType("none")
+    except Exception:
+        ts.destroy()
+        raise
+    return ts
 
 
 class TestMPIAlgebra(unittest.TestCase):
@@ -203,6 +223,9 @@ class TestMPIAlgebra(unittest.TestCase):
 
             def get_position(self):
                 return self.kind
+
+            def get_explicit(self):
+                return False
 
         def mat_with_diagonal(value):
             mat = PETSc.Mat().createAIJ(size=(N, N), nnz=1, comm=COMM)
@@ -529,6 +552,7 @@ class TestMPIAlgebra(unittest.TestCase):
         try:
             with patch.dict(os.environ, {
                 "SCRIMP_GETFEM_MATRIX_MODE": "distributed",
+                "SCRIMP_GETFEM_BRIDGE_DISTRIBUTED": "coo",
             }), patch.object(linalg.gf, "Spmat", return_value=fake):
                 linalg.convert_gmm_to_petsc(
                     object(), mat, profiler=profiler,
@@ -539,9 +563,9 @@ class TestMPIAlgebra(unittest.TestCase):
                 "getfem.transpose",
                 "getfem.csr_extract",
                 "csr_validate",
-                "petsc.zero_entries",
-                "petsc.insert",
-                "petsc.assemble",
+                "petsc.coo.prepare",
+                "petsc.coo.preallocate",
+                "petsc.coo.set_values",
             ):
                 self.assertEqual(
                     profiler._calls[f"test.bridge.{step}"], 1,
@@ -875,6 +899,7 @@ class TestMPIAlgebra(unittest.TestCase):
         system.linear_stiffness = True
         system.tangent_stiffness = stiffness
         system.tangent_mass = mass
+        ts = _matrix_jacobian_test_ts()
 
         try:
             for offset, coefficient in ((0, 0.0), (1, 4.0), (2, -2.0)):
@@ -893,7 +918,7 @@ class TestMPIAlgebra(unittest.TestCase):
                             addv=PETSc.InsertMode.INSERT_VALUES,
                         )
                 stiffness.assemble()
-                system.IJacobian(None, 0.0, None, None, 5.0, A, P)
+                system.IJacobian(ts, 0.0, None, None, 5.0, A, P)
                 for matrix in (A, P):
                     x, y = matrix.createVecRight(), matrix.createVecLeft()
                     try:
@@ -910,6 +935,7 @@ class TestMPIAlgebra(unittest.TestCase):
         finally:
             for matrix in (stiffness, mass, A, P):
                 matrix.destroy()
+            ts.destroy()
 
     def test_distinct_operator_and_preconditioner_get_same_jacobian(self):
         """TS's distinct A/P matrices must both receive J=K+shift*M."""
@@ -934,8 +960,9 @@ class TestMPIAlgebra(unittest.TestCase):
         system.linear_stiffness = True
         system.tangent_stiffness = stiffness
         system.tangent_mass = mass
+        ts = _matrix_jacobian_test_ts()
         try:
-            system.IJacobian(None, 0.0, None, None, 5.0, A, P)
+            system.IJacobian(ts, 0.0, None, None, 5.0, A, P)
             for mat in (A, P):
                 x, y = mat.createVecRight(), mat.createVecLeft()
                 try:
@@ -953,6 +980,7 @@ class TestMPIAlgebra(unittest.TestCase):
         finally:
             for mat in (stiffness, mass, A, P):
                 mat.destroy()
+            ts.destroy()
 
     def test_real_getfem_rhs_normalization_is_rank_independent(self):
         """Default MPI RHS correction restores an exact nonlinear integral.

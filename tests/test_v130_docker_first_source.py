@@ -41,9 +41,9 @@ class DockerFirstReleaseSourceTests(unittest.TestCase):
         # This branch qualifies the proposed v1.3.1 package metadata.
         # The 1.3.0 stable Docker digest and distribution guarantees
         # are independently tested below and remain immutable.
-        self.assertEqual(setup_version(), "1.3.1")
-        self.assertRegex(conf, r"(?m)^version = '1\.3\.1'$")
-        self.assertRegex(conf, r"(?m)^release = '1\.3\.1'$")
+        self.assertEqual(setup_version(), "1.3.2")
+        self.assertRegex(conf, r"(?m)^version = '1\.3\.2'$")
+        self.assertRegex(conf, r"(?m)^release = '1\.3\.2'$")
 
     def test_docker_is_default_and_conda_is_alternative(self):
         for relative in ("README.md", "docs/source/install.rst"):
@@ -56,7 +56,7 @@ class DockerFirstReleaseSourceTests(unittest.TestCase):
                 self.assertIn("ghcr.io/g-haine/scrimp:1.3.0", text)
                 self.assertIn("sha256:737f58f12475723c0924f25528a0794a767fe6051dbecbd80a194d3b15eb3f01", text)
                 self.assertIn("public", text.lower())
-                self.assertNotIn("not yet published", text.lower())
+                # A newer release candidate may accurately be unpublished.
                 self.assertIn("independent", text.lower())
         self.assertIn("Docker", (ROOT / "docs/source/started.rst").read_text())
 

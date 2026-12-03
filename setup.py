@@ -1,7 +1,7 @@
 # SCRIMP - Simulation and ContRol of Interactions in Multi-Physics
 #
 # Copyright (C) 2015-2026 ISAE-SUPAERO -- GNU GPLv3
-# 
+#
 # See the LICENSE file for license information.
 #
 # github: https://github.com/g-haine/scrimp
@@ -23,7 +23,7 @@ setuptools.setup(
 
     name="scrimp",
 
-    version="1.3.1",
+    version="1.3.2",
 
     author="Giuseppe Ferraro",
 

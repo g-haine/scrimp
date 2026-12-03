@@ -46,7 +46,7 @@ def expected_package_version() -> str:
         ast.literal_eval(kw.value)
         for kw in setup_calls[0].keywords if kw.arg == "version"
     ]
-    assert len(versions) == 1 and versions[0] in ("1.3.0", "1.3.1"), versions
+    assert len(versions) == 1 and versions[0] in ("1.3.0", "1.3.1", "1.3.2"), versions
     return versions[0]
 
 
