@@ -225,26 +225,22 @@ initialization steps; it is a different procedure.
 Quick comparison
 ================
 
-.. list-table::
-   :header-rows: 1
-   :widths: 20 25 25 30
+The following strategies differ in whether they preserve the
+prescribed differential degrees of freedom and whether they
+introduce an additional time-integration step:
 
-   * - Strategy
-     - Preserves prescribed differential DOFs?
-     - Extra initialization TS?
-     - Current support
-   * - `algebraic`
-     - **Yes**, for qualified linear cases
-     - **No**
-     - Default candidate for supported linear DAE; rejects unsupported/incompatible data
-   * - `pseudo`
-     - **Not guaranteed**
-     - **Yes**
-     - Explicit historical relaxation; reproduces legacy trajectories
-   * - `bdf`, order 2 and tiny step
-     - **Not guaranteed**
-     - **Yes**
-     - Negative-time small-step alternative; DAE-dependent
+* ``algebraic`` (**default**): preserves prescribed differential
+  DOFs for qualified linear and selected nonlinear, semi-explicit
+  DAEs. **No extra initialization TS** is used. Unsupported or
+  incompatible algebraic constraints are rejected explicitly.
+* ``pseudo`` (**historical, explicit**): differential DOF
+  preservation is **not guaranteed**. It uses an **additional
+  initialization TS** for artificial-time relaxation and can
+  reproduce legacy trajectories.
+* ``bdf`` (**order 2, tiny time step**): differential DOF
+  preservation is **not guaranteed**. It uses an **additional
+  initialization TS**, optionally stepping from negative time;
+  suitability depends on the DAE.
 
 The main solver choice (`ts_type="cn"`,
 `ts_type="bdf"`, etc.) remains independent
