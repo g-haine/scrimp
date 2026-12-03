@@ -132,6 +132,11 @@ for line in changes:
         # workflow modification against the historical source.
         continue
 
+    if path == ".github/workflows/v132-publish.yml":
+        assert status == "A", line
+        # The release_defaults gate verifies manual dispatch only.
+        continue
+
     lower = path.lower()
 
     assert "sloshing" not in lower, path

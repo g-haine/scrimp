@@ -109,6 +109,14 @@ class V132Defaults(unittest.TestCase):
                 self.assertNotIn("\n  push:\n", current)
                 continue
 
+            if filename == ".github/workflows/v132-publish.yml":
+                self.assertEqual(status, "A", line)
+                publisher = (ROOT / filename).read_text(encoding="utf-8")
+                self.assertIn("on:\n  workflow_dispatch:", publisher)
+                self.assertNotIn("\n  push:\n", publisher)
+                self.assertNotIn("\n  pull_request:\n", publisher)
+                continue
+
             lower = filename.lower()
             self.assertNotIn("sloshing", lower)
             self.assertNotIn("tank_convergence", lower)
