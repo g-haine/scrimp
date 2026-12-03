@@ -150,6 +150,16 @@ class DocumentationReleaseSourceTests(unittest.TestCase):
         self.assertIn("examples/wave_dissipative.py",wave)
         self.assertNotIn("are *identical* to those of :ref:",wave)
 
+    def test_texlive_2026_latex_table_stack_regression(self):
+        """PDF tables must avoid Sphinx 8 colorrows/colortbl recursion.
+
+        Sphinx issue #14465: TeX Live 2026 raises a stack-overflow at
+        \\sphinxmidrule with the default colorrows table styling.
+        """
+        conf = (DOC / "conf.py").read_text(encoding="utf-8")
+        self.assertIn("latex_table_style = ['booktabs']", conf)
+        self.assertNotIn("latex_table_style = ['colorrows']", conf)
+
     def test_sphinx_build_reproducibility_entry_points_exist(self):
         runner=(ROOT/"scripts/run-v130-docs-build.sh").read_text()
         self.assertIn("python -m sphinx",runner)

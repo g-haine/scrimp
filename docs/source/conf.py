@@ -69,6 +69,15 @@ nitpick_ignore = [
 # pdfLaTeX/inputenc does not always map these inside Pygments code
 # listings. Supply TeX equivalents without editing user examples,
 # the physical model or any rendered figure labels.
+# TeX Live 2026 changed array/colortbl's handling of \\everycr. The
+# Sphinx 8.x table-coloring default can recursively expand \\everycr at
+# \\sphinxmidrule and fail with "TeX capacity exceeded" on otherwise valid
+# tables. Use Sphinx's documented booktabs table style consistently for
+# HTML-independent PDF builds, without editing scientific evidence tables.
+# See https://github.com/sphinx-doc/sphinx/issues/14465 (fixed upstream in
+# Sphinx 9.1.1; this project currently qualifies Sphinx >=7,<9).
+latex_table_style = ['booktabs']
+
 latex_elements = {
     'preamble': r'''
 \DeclareUnicodeCharacter{2212}{\ensuremath{-}}
