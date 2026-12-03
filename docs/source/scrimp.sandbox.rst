@@ -6,14 +6,11 @@ The ``sandbox`` folder is the **recommanded** folder to work in.
 It already contains the example of the 1D wave equation presented `here <started>`_.
 
 
-Experimental PDE--ODE coupling
--------------------------------
+Development and diagnostic scripts
+----------------------------------
 
-The sandbox also contains an experimental coupled shallow-water /
-moving-tank system at ``sandbox/sloshing_tank.py`` and a convergence
-driver at ``sandbox/tank_convergence.py``.
+The sandbox contains numerical experiments and diagnostic utilities
+used during SCRIMP development.
 
-These models demonstrate global scalar ports coupled to distributed
-states. The wall boundary conditions and spatial-field convergence
-remain under investigation. The tank example is intentionally **not**
-a release-validated example yet. See ``sandbox/README_lumped_tank.md``.
+These scripts are not all release-validated public examples.
+For supported demonstrations, see :doc:`examples`.

@@ -1,7 +1,7 @@
 # SCRIMP - Simulation and ContRol of Interactions in Multi-Physics
 #
 # Copyright (C) 2015-2026 ISAE-SUPAERO -- GNU GPLv3
-# 
+#
 # See the LICENSE file for license information.
 #
 # github: https://github.com/g-haine/scrimp
@@ -134,10 +134,10 @@ class TestMassJacobianQualification(unittest.TestCase):
         self.assertIn(
             "self._add_nonlinear_mass_hessian_fd(t, z, zd, target)",s
         )
-        # The default stays the original matrix/FD backend. The
+        # The original matrix/FD backend remains an explicit fallback. The
         # exact GetFEM weak mass route is strictly opt-in and must
         # preserve the original tangent_mass branch for all other cases.
-        self.assertIn('"SCRIMP_NONLINEAR_MASS_WEAK", "0"', s)
+        self.assertIn('"SCRIMP_NONLINEAR_MASS_WEAK", "auto"', s)
         self.assertIn("if not self.linear_mass and weak_mass is None:", s)
         self.assertIn(
             "self.mass if weak_mass is not None else self.tangent_mass", s

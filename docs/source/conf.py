@@ -17,8 +17,8 @@
 project = 'SCRIMP'
 copyright = '2015-2026 ISAE-SUPAERO'
 author = 'Giuseppe Ferraro, Michel Fournié, Ghislain Haine'
-release = '1.3.1'
-version = '1.3.1'
+release = '1.3.2'
+version = '1.3.2'
 
 # -- General configuration ---------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration
@@ -69,6 +69,15 @@ nitpick_ignore = [
 # pdfLaTeX/inputenc does not always map these inside Pygments code
 # listings. Supply TeX equivalents without editing user examples,
 # the physical model or any rendered figure labels.
+# TeX Live 2026 changed array/colortbl's handling of \\everycr. The
+# Sphinx 8.x table-coloring default can recursively expand \\everycr at
+# \\sphinxmidrule and fail with "TeX capacity exceeded" on otherwise valid
+# tables. Use Sphinx's documented booktabs table style consistently for
+# HTML-independent PDF builds, without editing scientific evidence tables.
+# See https://github.com/sphinx-doc/sphinx/issues/14465 (fixed upstream in
+# Sphinx 9.1.1; this project currently qualifies Sphinx >=7,<9).
+latex_table_style = ['booktabs']
+
 latex_elements = {
     'preamble': r'''
 \DeclareUnicodeCharacter{2212}{\ensuremath{-}}

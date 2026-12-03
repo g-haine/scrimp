@@ -77,6 +77,23 @@ class DocumentationReleaseSourceTests(unittest.TestCase):
         self.assertNotIn("#TO COMPLETE#",gui)
         self.assertIn("experimental",gui.lower())
 
+    def test_initializer_quick_comparison_is_pdf_safe(self):
+        """Prevent the former four-column initializer table from recurring.
+
+        TeX Live 2026 exhausted its input stack at the Sphinx midrule
+        when compiling this table, despite successful Sphinx builds.
+        """
+        source = (DOC / "initialization.rst").read_text(encoding="utf-8")
+        section = source.partition("Quick comparison")[2]
+        section = section.partition("Scientific qualification and limits")[0]
+        self.assertTrue(section)
+        self.assertNotIn(".. list-table::", section)
+        for strategy in ("``algebraic``", "``pseudo``", "``bdf``"):
+            self.assertIn(strategy, section)
+        self.assertIn("selected nonlinear", section)
+        self.assertIn("preserves prescribed differential", section)
+        self.assertIn("additional", section)
+
     def test_sphinx_reported_title_lengths(self):
         affected={
             "energy_and_power.rst": [
@@ -132,6 +149,16 @@ class DocumentationReleaseSourceTests(unittest.TestCase):
         self.assertIn("examples/wave.py",wave)
         self.assertIn("examples/wave_dissipative.py",wave)
         self.assertNotIn("are *identical* to those of :ref:",wave)
+
+    def test_texlive_2026_latex_table_stack_regression(self):
+        """PDF tables must avoid Sphinx 8 colorrows/colortbl recursion.
+
+        Sphinx issue #14465: TeX Live 2026 raises a stack-overflow at
+        \\sphinxmidrule with the default colorrows table styling.
+        """
+        conf = (DOC / "conf.py").read_text(encoding="utf-8")
+        self.assertIn("latex_table_style = ['booktabs']", conf)
+        self.assertNotIn("latex_table_style = ['colorrows']", conf)
 
     def test_sphinx_build_reproducibility_entry_points_exist(self):
         runner=(ROOT/"scripts/run-v130-docs-build.sh").read_text()

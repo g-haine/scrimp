@@ -1,7 +1,7 @@
 # SCRIMP - Simulation and ContRol of Interactions in Multi-Physics
 #
 # Copyright (C) 2015-2026 ISAE-SUPAERO -- GNU GPLv3
-# 
+#
 # See the LICENSE file for license information.
 #
 # github: https://github.com/g-haine/scrimp
@@ -13,7 +13,7 @@ testing hook: start from wrong algebraic co-energy values, enable the
 generic initializer, and leave all physical bricks, states, integrators
 and solver settings unchanged.
 
-No helper from the sloshing example is imported.
+No model-specific research helper is imported.
 """
 
 import argparse

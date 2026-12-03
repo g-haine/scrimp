@@ -1,7 +1,7 @@
 # SCRIMP - Simulation and ContRol of Interactions in Multi-Physics
 #
 # Copyright (C) 2015-2026 ISAE-SUPAERO -- GNU GPLv3
-# 
+#
 # See the LICENSE file for license information.
 #
 # github: https://github.com/g-haine/scrimp
@@ -1775,16 +1775,16 @@ class DPHS:
         self._freeze_explicit_rhs(ts.getTime(), ts.getSolution())
 
     def _opt_in_weak_mass_backend(self):
-        """Guarded direct weak time-brick path; no effect by default.
+        """Use the guarded exact GetFEM mass path by default when supported.
 
         The algebraic initializer must inspect the assembled mass
         matrix. Never bypass it during consistency initialization.
         """
         mode = os.environ.get(
-            "SCRIMP_NONLINEAR_MASS_WEAK", "0"
+            "SCRIMP_NONLINEAR_MASS_WEAK", "auto"
         ).strip().lower()
-        if mode not in ("0", "1"):
-            raise ValueError("SCRIMP_NONLINEAR_MASS_WEAK must be 0 or 1")
+        if mode not in ("0", "1", "auto"):
+            raise ValueError("SCRIMP_NONLINEAR_MASS_WEAK must be 0, 1 or auto")
         if (mode == "0" or self.linear_mass
                 or getattr(self, "_profile_phase", None) == "initial"
                 or os.environ.get(
@@ -1798,9 +1798,9 @@ class DPHS:
             from scrimp.utils.weak_mass_backend import SimpleWeakMassBackend
             self._weak_mass_backend = SimpleWeakMassBackend.try_create(self)
             self._weak_mass_backend_checked = True
-            if self._weak_mass_backend is None and rank == 0:
+            if self._weak_mass_backend is None and mode == "1" and rank == 0:
                 logging.info(
-                    "SCRIMP_NONLINEAR_MASS_WEAK=1: unsupported mass "
+                    "Explicit exact-mass request: unsupported mass "
                     "primitive; using the existing matrix/FD fallback"
                 )
         return self._weak_mass_backend

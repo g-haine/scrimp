@@ -36,7 +36,10 @@ class PythonHeaderTest(unittest.TestCase):
             contents = (ROOT / path).read_text(encoding="utf-8-sig")
             # An executable Python script must retain its shebang on line 1.
             text = contents.split("\n", 1)[1] if contents.startswith("#!") else contents
-            if not text.startswith(HEADER + "\n"):
+            # Blank comment spacer may be "#" or "# ".
+            canonical = HEADER.replace("# \n", "#\n") + "\n"
+            if not (text.startswith(HEADER + "\n") or
+                    text.startswith(canonical)):
                 invalid.append(path)
         self.assertFalse(invalid, "Invalid SCRIMP headers:\n" + "\n".join(invalid))
 

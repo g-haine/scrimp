@@ -38,7 +38,7 @@ def expected_package_version() -> str:
     assert len(setup) == 1, "expected exactly one setuptools.setup"
     values = [ast.literal_eval(k.value) for k in setup[0].keywords
               if k.arg == "version"]
-    assert len(values) == 1 and values[0] in ("1.3.0", "1.3.1"), values
+    assert len(values) == 1 and values[0] in ("1.3.0", "1.3.1", "1.3.2"), values
     return values[0]
 
 

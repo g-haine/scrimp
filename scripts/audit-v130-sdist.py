@@ -46,7 +46,7 @@ def expected_package_version() -> str:
         ast.literal_eval(kw.value)
         for kw in setup_calls[0].keywords if kw.arg == "version"
     ]
-    assert len(versions) == 1 and versions[0] in ("1.3.0", "1.3.1"), versions
+    assert len(versions) == 1 and versions[0] in ("1.3.0", "1.3.1", "1.3.2"), versions
     return versions[0]
 
 
@@ -106,9 +106,17 @@ def main() -> int:
 
     tar_dir = out / "sdist"
     tar_dir.mkdir()
+    # Invoke the declared PEP 517 backend directly.
+    # This avoids requiring the optional build frontend offline.
     subprocess.run(
-        [sys.executable, "-m", "build", "--sdist", "--no-isolation",
-         "--outdir", str(tar_dir), str(stage)],
+        [
+            sys.executable,
+            "-c",
+            "import sys; from setuptools.build_meta import build_sdist; "
+            "print(build_sdist(sys.argv[1]))",
+            str(tar_dir),
+        ],
+        cwd=stage,
         check=True,
     )
     archives = sorted(tar_dir.glob(f"{PREFIX}.tar.gz"))
