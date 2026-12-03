@@ -126,6 +126,12 @@ for line in changes:
         deleted.add(path)
         continue
 
+    if path == ".github/workflows/v131-publish.yml":
+        assert status == "M", line
+        # The release_defaults gate verifies the exact
+        # workflow modification against the historical source.
+        continue
+
     lower = path.lower()
 
     assert "sloshing" not in lower, path

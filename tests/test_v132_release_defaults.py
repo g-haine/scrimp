@@ -82,6 +82,33 @@ class V132Defaults(unittest.TestCase):
                 deleted.add(filename)
                 continue
 
+            if filename == ".github/workflows/v131-publish.yml":
+                self.assertEqual(status, "M", line)
+
+                baseline = subprocess.check_output(
+                    ["git", "show", f"{base}:{filename}"],
+                    cwd=ROOT,
+                    text=True,
+                )
+                current = (ROOT / filename).read_text(
+                    encoding="utf-8"
+                )
+
+                old_body = baseline.split(
+                    "\nconcurrency:", 1
+                )[1]
+                new_body = current.split(
+                    "\nconcurrency:", 1
+                )[1]
+
+                self.assertEqual(new_body, old_body)
+                self.assertIn(
+                    "on:\n  workflow_dispatch:\n",
+                    current,
+                )
+                self.assertNotIn("\n  push:\n", current)
+                continue
+
             lower = filename.lower()
             self.assertNotIn("sloshing", lower)
             self.assertNotIn("tank_convergence", lower)
