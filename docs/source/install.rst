@@ -40,10 +40,11 @@ Default: precompiled Docker and standalone project
 
 .. warning::
 
-   **v1.3.2 is not yet published.** Until its release and independent
-   image verification, use the public v1.3.1 image and its matching
-   v1.3.1 starter ZIP. The steps below describe the **planned v1.3.2**
-   installation after publication.
+   **Check the official v1.3.2 GitHub Release before pulling its image.**
+   Until the release and its immutable GHCR digest are public and
+   independently verified, use the public v1.3.1 image with the
+   matching v1.3.1 starter ZIP. The steps below apply to v1.3.2
+   **after its publication**.
 
 1. Install Docker. VS Code with Dev Containers is recommended for
    interactive editing and debugging, but not required.

@@ -8,18 +8,18 @@ The main objective of a **structure-preserving discretization** in the port-Hami
 
 **See the website for more information and documentation: https://g-haine.github.io/scrimp/**
 
-## SCRIMP v1.3.2 — numerical release candidate (not yet published)
+## SCRIMP v1.3.2 — consistent DAEs and exact weak-mass defaults
 
-The candidate extends the default consistent algebraic initializer to
+SCRIMP v1.3.2 extends the default consistent algebraic initializer to
 qualified nonlinear and global-DOF DAEs. Supported selective nonlinear
 mass bricks now prefer an exact GetFEM weak mass action and Newton
 tangent, avoiding numerical mass-Hessian finite differences. Complex
 or unqualified weak forms retain the historical matrix/FD fallback;
 there is no unconditional claim of exact tangents for all GWFL models.
 
-This candidate is tested locally first. The stable public version remains
-v1.3.1 until the v1.3.2 acceptance gates and release publication complete.
-See [the candidate numerical guide](docs/source/v132_numerical_defaults.rst).
+The v1.3.2 release has bounded local numerical and packaging acceptance;
+check the official GitHub Release and its immutable OCI digest before using
+the published artifacts. See [the numerical defaults and limitations](docs/source/v132_numerical_defaults.rst).
 
 ## SCRIMP v1.3.1: nonlinear partial-time mass correction
 
@@ -51,10 +51,11 @@ direction of a physical boundary control.
 See the [SCRIMP matrix notation and sign-check guide](docs/source/getfem_gwfl.rst)
 and the [official GetFEM GWFL documentation ("Explicit matrices")](https://getfem.org/userdoc/gasm_high.html#explicit-matrices).
 
-# Installation — Docker first, SCRIMP v1.3.2 (pre-release)
+# Installation — Docker first, SCRIMP v1.3.2
 
-**SCRIMP v1.3.2 has not yet been published.** For a production installation,
-continue using the qualified public `ghcr.io/g-haine/scrimp:1.3.1` image
+**Check the public v1.3.2 GitHub Release before using its image.** If the
+release is not yet public, continue using the qualified
+`ghcr.io/g-haine/scrimp:1.3.1` image
 and the [v1.3.1 GitHub Release](https://github.com/g-haine/scrimp/releases/tag/v1.3.1).
 The v1.3.2 release will keep Docker as the default installation method,
 with GetFEM 5.5, complex PETSc/SLEPc, MUMPS and MPI. Native Conda remains

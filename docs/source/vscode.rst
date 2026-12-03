@@ -19,10 +19,10 @@ First SCRIMP project with VS Code (v1.3.2)
 
 .. warning::
 
-   The v1.3.2 image and starter ZIP are **not yet public**. Until
-   publication and independent verification, continue using v1.3.1
-   from its established release. The v1.3.2 steps below apply only
-   after the new GitHub release is public.
+   Only use the v1.3.2 image and starter ZIP once they are available
+   through the **verified public v1.3.2 GitHub Release**. Until then,
+   continue using v1.3.1. The v1.3.2 instructions below apply after
+   publication.
 
 What is on the user's computer?
 -------------------------------

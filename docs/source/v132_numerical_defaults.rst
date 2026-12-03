@@ -1,19 +1,19 @@
-SCRIMP v1.3.2 numerical defaults (release candidate)
-====================================================
+SCRIMP v1.3.2 numerical defaults
+================================
 
 .. warning::
 
-   This chapter documents an **unreleased candidate**. Local numerical,
-   packaging, source-isolated and MPI acceptance has succeeded, but the
-   official GHCR image and GitHub release have not yet been verified
-   and published.
+   The numerical features below passed bounded local acceptance.
+   A public GitHub release and an immutable GHCR image must be checked
+   independently before using distributed artifacts. Local tests do
+   not by themselves establish qualification of a remote image.
 
 Consistent DAE initialization
 -----------------------------
 
 The default ``init_step_ts_type="algebraic"`` preserves prescribed
 **differential** initial coefficients. In v1.3.1 the default was already
-available for qualifying linear problems. The v1.3.2 candidate extends
+available for qualifying linear problems. SCRIMP v1.3.2 extends
 that selection to selected nonlinear, semi-explicit DAEs, after checking
 structural feasibility.
 
