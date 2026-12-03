@@ -94,5 +94,13 @@ class V132Defaults(unittest.TestCase):
             self.assertFalse((ROOT / filename).exists(), filename)
 
 
+    def test_distribution_package_allowlist(self):
+        source = (ROOT / "setup.py").read_text(encoding="utf-8")
+        self.assertIn(
+            'packages=setuptools.find_packages(include=["scrimp", "scrimp.*"])',
+            source,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -37,7 +37,7 @@ setuptools.setup(
 
     url="https://github.com/g-haine/scrimp",
 
-    packages=setuptools.find_packages(),
+    packages=setuptools.find_packages(include=["scrimp", "scrimp.*"]),
     install_requires=[
         "pydantic>=1.10",
         "PyYAML>=6.0",
