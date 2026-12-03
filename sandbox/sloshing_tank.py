@@ -370,7 +370,7 @@ def sloshing_tank(
     scrimp_version = _runtime_scrimp_version(S)
     if tuple(int(x) for x in scrimp_version.split(".")[:3]) < (1, 3, 2):
         raise RuntimeError(
-            f"SCRIMP >=1.3.2 required, got {scrimp_version} 
+            f"SCRIMP >=1.3.2 required, got {scrimp_version} "
             f"from {Path(S.__file__).resolve()}"
         )
 
