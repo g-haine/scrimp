@@ -38,7 +38,7 @@ def setup_version() -> str:
 class DockerFirstReleaseSourceTests(unittest.TestCase):
     def test_versions_are_consistent_before_build(self):
         conf = (ROOT / "docs/source/conf.py").read_text(encoding="utf-8")
-        # This branch qualifies the proposed v1.3.1 package metadata.
+        # This branch qualifies the proposed v1.3.2 package metadata.
         # The 1.3.0 stable Docker digest and distribution guarantees
         # are independently tested below and remain immutable.
         self.assertEqual(setup_version(), "1.3.2")
@@ -111,7 +111,7 @@ class DockerFirstReleaseSourceTests(unittest.TestCase):
         import json
         config = json.loads((ROOT / "project-template/.devcontainer/devcontainer.json")
                             .read_text(encoding="utf-8"))
-        self.assertEqual(config["image"], "ghcr.io/g-haine/scrimp:1.3.1")
+        self.assertEqual(config["image"], "ghcr.io/g-haine/scrimp:1.3.2")
         creator = (ROOT / "scripts/create-scrimp-project.py").read_text()
         packager = (ROOT / "scripts/package-scrimp-project-template.py").read_text()
         self.assertIn("--image", creator)

@@ -1,4 +1,4 @@
-First SCRIMP project with VS Code (v1.3.1)
+First SCRIMP project with VS Code (v1.3.2)
 ==========================================
 
 .. important::
@@ -17,28 +17,26 @@ First SCRIMP project with VS Code (v1.3.1)
    contribution when the model requires ``h * d_t(p)``.
    Existing user models must opt in; see :doc:`nonlinear_mass`.
 
+.. warning::
+
+   The v1.3.2 image and starter ZIP are **not yet public**. Until
+   publication and independent verification, continue using v1.3.1
+   from its established release. The v1.3.2 steps below apply only
+   after the new GitHub release is public.
+
 What is on the user's computer?
 -------------------------------
 
-**Docker with a precompiled image is the default v1.3.1 installation
-path.** The native Conda route remains available for existing
-users and advanced development. The user project ZIP is a
-separate `GitHub v1.3.1 Release asset
-<https://github.com/g-haine/scrimp/releases/tag/v1.3.1>`_.
+**Docker with a precompiled image is the default v1.3.2 path.**
+Native Conda remains an alternative. The independent user project
+is distributed as a separate `v1.3.2 GitHub Release asset
+<https://github.com/g-haine/scrimp/releases/tag/v1.3.2>`_.
 
-After installation the user has **three separate components**:
+The workstation contains local VS Code and Docker, an SCRIMP numerical
+image, and an independent writable project directory. Simulation files
+and generated outputs belong to the user project, **not** to the image.
 
-1. Local VS Code (Python and, for Docker, Dev Containers extensions).
-2. The SCRIMP numerical environment (a Docker image containing SCRIMP,
-   PETSc, SLEPc, GetFEM, Gmsh and Python; or a native Conda environment).
-3. An **independent local project** holding their simulations, geometry
-   inputs and persistent output files.
-
-The project is independent from SCRIMP's source repository. It works
-with both a precompiled and locally built Docker image; the same
-directory also works with a native Conda installation.
-
-The supplied project template creates this structure:
+A starter project contains:
 
 .. code-block:: text
 
@@ -52,69 +50,55 @@ The supplied project template creates this structure:
      geometries/
      outputs/
 
-The first example is a genuine serial port-Hamiltonian
-mass-spring-damper simulation and saves outputs/oscillator.csv.
-The second script checks MPI startup, **not physical MPI parity**.
+The oscillator is a genuine serial port-Hamiltonian simulation and
+writes ``outputs/oscillator.csv`` on the host. The second script
+checks MPI startup, not physical MPI parity.
 
 Creating the independent workspace
 ----------------------------------
 
-Download ``scrimp-project-template-v1.3.1.zip`` from the
-`v1.3.1 GitHub Release
-<https://github.com/g-haine/scrimp/releases/tag/v1.3.1>`_
-and extract it as your own project. The official archive
-already selects ``ghcr.io/g-haine/scrimp:1.3.0`` in the
-Dev Container configuration.
+After publication, download ``scrimp-project-template-v1.3.2.zip``
+from the `v1.3.2 GitHub Release
+<https://github.com/g-haine/scrimp/releases/tag/v1.3.2>`_
+and extract it into your own project directory. The archive selects
+``ghcr.io/g-haine/scrimp:1.3.2`` in the Dev Container configuration.
 
-Maintainers can rebuild the user ZIP with:
+Maintainers can generate the same ZIP from the v1.3.2 source:
 
 .. code-block:: bash
 
    python3 scripts/package-scrimp-project-template.py \
-       --image ghcr.io/g-haine/scrimp:1.3.0
+       --output dist/scrimp-project-template-v1.3.2.zip \
+       --image ghcr.io/g-haine/scrimp:1.3.2
 
-This produces an archive only; it does not publish an image.
-
-For source customization (not required with the release ZIP):
+For source customization, after the v1.3.2 tag exists:
 
 .. code-block:: bash
 
    BOOTSTRAP="$(mktemp -d -t scrimp-starter.XXXXXXXX)"
-   git clone --depth 1 --branch v1.3.0 \
+   git clone --depth 1 --branch v1.3.2 \
        https://github.com/g-haine/scrimp.git "$BOOTSTRAP/source"
    python3 "$BOOTSTRAP/source/scripts/create-scrimp-project.py" \
        "$HOME/MySCRIMPProject" \
-       --image ghcr.io/g-haine/scrimp:1.3.0
+       --image ghcr.io/g-haine/scrimp:1.3.2
 
-The BOOTSTRAP directory is a separate **newly created** temporary
-source checkout. The user's new project is in MySCRIMPProject and
-can be retained indefinitely. The temporary source checkout can
-be removed after successful project creation; never remove an
-existing user directory to make room for it.
-
-The generator refuses to overwrite any pre-existing directory and
-never copies the source repository's sandbox, output data or Git history.
-To package the user project from source:
-
-.. code-block:: bash
-
-   python3 scripts/package-scrimp-project-template.py \
-       --image ghcr.io/g-haine/scrimp:1.3.0
+The generator refuses to overwrite an existing project. It copies no
+SCRIMP source repository, sandbox, history or computed outputs.
 
 A. Precompiled Docker installation (recommended)
 ------------------------------------------------
 
-Pull the qualified, public Linux/AMD64 image:
+Once published, pull the verified Linux/AMD64 image:
 
 .. code-block:: bash
 
-   docker pull ghcr.io/g-haine/scrimp:1.3.0
+   docker pull ghcr.io/g-haine/scrimp:1.3.2
 
-No compilation or SCRIMP source checkout is required. The image is
-stored in Docker's image store, *not* in the user's simulations folder.
-The official release ZIP selects the stable image by default.
-For a project generated from a historical source-tree
-template, explicitly use ``--image ghcr.io/g-haine/scrimp:1.3.0``.
+No compilation or SCRIMP source checkout is required. The same
+independent project works with either a precompiled or locally built
+Docker image. To override the selected image, edit only your project's
+``.devcontainer/devcontainer.json`` or use the generator's
+``--image IMAGE:TAG`` option.
 
 B. Locally compiled Docker installation
 ---------------------------------------

@@ -3,8 +3,10 @@ SCRIMP v1.3.2 numerical defaults (release candidate)
 
 .. warning::
 
-   This chapter documents an **unreleased candidate**. Nothing in this
-   chapter establishes that v1.3.2 has been qualified or published.
+   This chapter documents an **unreleased candidate**. Local numerical,
+   packaging, source-isolated and MPI acceptance has succeeded, but the
+   official GHCR image and GitHub release have not yet been verified
+   and published.
 
 Consistent DAE initialization
 -----------------------------

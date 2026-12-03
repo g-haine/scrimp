@@ -1,8 +1,8 @@
 How to install
 ==============
 
-**Docker is the recommended/default installation for SCRIMP v1.3.1.**
-The published Linux/AMD64 image provides a precompiled environment
+**Docker is the recommended/default installation for SCRIMP v1.3.2.**
+The published stable v1.3.1 Linux/AMD64 image provides a precompiled environment
 containing Python, GetFEM 5.5, PETSc/SLEPc (complex), MUMPS, OpenMPI and
 SCRIMP itself. User simulations and their outputs live in an
 **independent, host-owned project**, not inside the image or a SCRIMP
@@ -38,34 +38,39 @@ user.
 Default: precompiled Docker and standalone project
 --------------------------------------------------
 
-1. Install Docker (on Windows, Docker Desktop with WSL2; on macOS,
-   Docker Desktop). VS Code and Dev Containers are recommended for
-   editing/debugging but **not required** for command-line execution.
-2. Download the matching
-   ``scrimp-project-template-v1.3.1.zip`` asset from the SCRIMP v1.3.1
-   GitHub Release and unpack it into your own project directory. The
-   release ZIP embeds the **validated** image reference in
-   ``.devcontainer/devcontainer.json``.
-3. Pull the released Docker image:
+.. warning::
+
+   **v1.3.2 is not yet published.** Until its release and independent
+   image verification, use the public v1.3.1 image and its matching
+   v1.3.1 starter ZIP. The steps below describe the **planned v1.3.2**
+   installation after publication.
+
+1. Install Docker. VS Code with Dev Containers is recommended for
+   interactive editing and debugging, but not required.
+2. After publication, download
+   ``scrimp-project-template-v1.3.2.zip`` from the
+   `v1.3.2 GitHub Release
+   <https://github.com/g-haine/scrimp/releases/tag/v1.3.2>`_.
+   Extract it into an independent local project. Its Dev Container
+   configuration explicitly selects ``ghcr.io/g-haine/scrimp:1.3.2``.
+3. Pull the **published and verified** image:
 
    .. code-block:: bash
 
-      docker pull ghcr.io/g-haine/scrimp:1.3.1
+      docker pull ghcr.io/g-haine/scrimp:1.3.2
 
-4. Open the project directory in VS Code and choose
-   **Dev Containers: Reopen in Container**. In its terminal, run:
+4. Open the project in VS Code and select
+   **Dev Containers: Reopen in Container**, then run:
 
    .. code-block:: bash
 
       python simulations/first_simulation.py
       mpiexec -n 2 python simulations/mpi_check.py
 
-   The oscillator is a real serial SCRIMP simulation and saves
-   ``outputs/oscillator.csv`` **on the host**. The second command
-   checks only MPI startup, not a distributed PDE power/physics result.
+   The oscillator saves ``outputs/oscillator.csv`` on the **host**.
+   The MPI2 script checks startup and imports, not physical PDE parity.
 
-5. Without VS Code, execute the same project by mounting your
-   independent workspace (Linux shell):
+5. Alternatively, on Linux, run against your independent user project:
 
    .. code-block:: bash
 
@@ -73,21 +78,15 @@ Default: precompiled Docker and standalone project
       docker run --rm --user "$(id -u):$(id -g)" \
           -e HOME=/tmp -e XDG_CACHE_HOME=/tmp/.cache \
           -v "$PWD:/work:rw" -w /work \
-          ghcr.io/g-haine/scrimp:1.3.1 \
+          ghcr.io/g-haine/scrimp:1.3.2 \
           python simulations/first_simulation.py
 
-   On Docker Desktop, permissions and mount semantics differ; consult
-   the Windows/macOS guidance below. No numerical output belongs
-   in a throwaway container filesystem.
+   The image does not own your simulation files or outputs.
 
-The complete standalone workspace, release ZIP generation, explicit
-image tags and F5 debugging are documented in :doc:`vscode`.
-The distribution qualification contract (including exact source
-revision, image metadata, host CSV and MPI tests) is documented
-in ``docs/V130_DOCKER_FIRST_RELEASE_GATE.md`` for the
-immutable 1.3.0 base. The v1.3.1 corrective release qualification
-is in ``docs/V131_NONLINEAR_DT_RELEASE_GATE.md``.
-The accepted Linux/AMD64 checks do not qualify other platforms.
+The v1.3.0 and v1.3.1 releases remain available, with their historical
+native and physics qualification unchanged. v1.3.2's supported DAE and
+weak-mass improvements and limitations are documented in
+:doc:`v132_numerical_defaults`. Windows/macOS/ARM64 remain best-effort.
 
 Alternative: native Conda installation
 --------------------------------------
