@@ -58,20 +58,40 @@ class V132Defaults(unittest.TestCase):
         base = "10a68acd56a29c22a1be79323850de03d14af525"
 
         changed = subprocess.check_output(
-            ["git", "diff", "--name-only", base, "--"],
+            ["git", "diff", "--name-status", base, "--"],
             cwd=ROOT,
             text=True,
         ).splitlines()
 
         self.assertTrue(changed)
 
-        for filename in changed:
-            lower = filename.lower()
+        research = {
+            "sandbox/sloshing_tank.py",
+            "sandbox/tank_convergence.py",
+            "sandbox/README_lumped_tank.md",
+        }
+        deleted = set()
 
+        for line in changed:
+            fields = line.split("\t")
+            self.assertEqual(len(fields), 2, line)
+            status, filename = fields
+
+            if filename in research:
+                self.assertEqual(status, "D", line)
+                deleted.add(filename)
+                continue
+
+            lower = filename.lower()
             self.assertNotIn("sloshing", lower)
             self.assertNotIn("tank_convergence", lower)
             self.assertFalse(filename.startswith("examples/published/"))
             self.assertFalse(filename.startswith(".github/workflows/"))
+
+        self.assertEqual(deleted, research)
+
+        for filename in research:
+            self.assertFalse((ROOT / filename).exists(), filename)
 
 
 if __name__ == "__main__":

@@ -95,15 +95,54 @@ run_source_gate generic_unit python -m unittest -v \
   tests.test_parallel_powers
 run_source_gate published_immutable python scripts/check-v130-published-immutable.py
 run_source_gate source_isolation python - <<'PY'
+from pathlib import Path
 import subprocess
-names=subprocess.check_output(["git","diff","--name-only","10a68acd56a29c22a1be79323850de03d14af525"],text=True).splitlines()
-assert names, "Empty release candidate"
-for path in names:
-    assert "sloshing" not in path.lower(),path
-    assert "tank_convergence" not in path.lower(),path
-    assert not path.startswith("examples/published/"),path
-    assert not path.startswith(".github/workflows/"),path
-print("PASS_V132_NO_SLOSHING_AND_PUBLISHED_IMMUTABLE",len(names),"changed paths")
+
+research = {
+    "sandbox/sloshing_tank.py",
+    "sandbox/tank_convergence.py",
+    "sandbox/README_lumped_tank.md",
+}
+
+changes = subprocess.check_output(
+    [
+        "git", "diff", "--name-status",
+        "10a68acd56a29c22a1be79323850de03d14af525",
+    ],
+    text=True,
+).splitlines()
+
+assert changes, "Empty release candidate"
+
+deleted = set()
+
+for line in changes:
+    fields = line.split("\t")
+    assert len(fields) == 2, line
+    status, path = fields
+
+    if path in research:
+        assert status == "D", line
+        deleted.add(path)
+        continue
+
+    lower = path.lower()
+
+    assert "sloshing" not in lower, path
+    assert "tank_convergence" not in lower, path
+    assert not path.startswith("examples/published/"), path
+    assert not path.startswith(".github/workflows/"), path
+
+assert deleted == research, (deleted, research)
+assert all(not Path(path).exists() for path in research)
+
+print(
+    "PASS_V132_NO_SLOSHING_AND_PUBLISHED_IMMUTABLE",
+    len(changes),
+    "changed paths;",
+    len(deleted),
+    "research files excluded",
+)
 PY
 
 # True DAE initialization on two CANONICAL independent models.

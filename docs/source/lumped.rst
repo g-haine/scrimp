@@ -136,6 +136,3 @@ Examples
   sinusoidal force.
 * :doc:`examples/nonlinear_pendulum` -- nonlinear restoring torque
   :math:`mg\ell\sin(\theta)` and viscous damping.
-* `sandbox/sloshing_tank.py` -- experimental coupling to one-dimensional
-  viscous shallow-water dynamics; retained in `sandbox` until its
-  wall conditions have been validated.
