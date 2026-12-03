@@ -1,15 +1,7 @@
 name: DAE algebraic — short independent-model qualification
 
 on:
-  push:
-    branches:
-      - research/sloshing-tank
-    paths:
-      - "scrimp/**"
-      - "tests/test_dae_algebraic_other_models.py"
-      - "examples/mass_spring_damper.py"
-      - "examples/nonlinear_pendulum.py"
-      - ".github/workflows/dae-algebraic-cross-model.yml"
+  # Manual-only research qualification: save GitHub Actions for explicit runs.
   workflow_dispatch:
 
 jobs:
@@ -19,7 +11,7 @@ jobs:
     permissions:
       contents: read
     env:
-      SCRIMP_IMAGE: ghcr.io/g-haine/scrimp:1.3.1
+      SCRIMP_IMAGE: ghcr.io/g-haine/scrimp:1.3.2
     steps:
       - uses: actions/checkout@v4
       - name: Python source syntax

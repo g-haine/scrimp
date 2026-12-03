@@ -123,6 +123,7 @@ COPY --chown=$MAMBA_USER:$MAMBA_USER tests/ tests/
 COPY --chown=$MAMBA_USER:$MAMBA_USER scripts/ scripts/
 
 RUN python -m pip install --no-deps --no-build-isolation -e . \
+    && python -c "from importlib.metadata import version; assert version('scrimp') == '1.3.2', version('scrimp')" \
     && python sandbox/smoke_modern_stack.py \
     && micromamba env export -n scrimp --explicit > /workspace/scrimp/docker-resolved-spec.txt
 
@@ -130,7 +131,8 @@ RUN python -m pip install --no-deps --no-build-isolation -e . \
 # revision must not force an expensive native rebuild.
 ARG SCRIMP_REVISION=unknown
 LABEL org.opencontainers.image.source="https://github.com/g-haine/scrimp" \
-      org.opencontainers.image.title="SCRIMP locally compiled research runtime" \
+      org.opencontainers.image.title="SCRIMP v1.3.2 locally compiled research runtime" \
+      org.opencontainers.image.version="1.3.2" \
       org.opencontainers.image.revision="${SCRIMP_REVISION}"
 
 CMD ["/bin/bash"]

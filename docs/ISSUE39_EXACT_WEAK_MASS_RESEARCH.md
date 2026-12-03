@@ -2,17 +2,20 @@
 
 ## Statut et activation
 
-**Expérimental, désactivé par défaut.** Dans une exécution de recherche :
+**Livré dans SCRIMP v1.3.2, sélection automatique sur les formes admissibles.** Dans une exécution de recherche :
 
 ```bash
-SCRIMP_NONLINEAR_MASS_WEAK=1 python sandbox/sloshing_tank.py \
+SCRIMP_NONLINEAR_MASS_WEAK=auto python sandbox/sloshing_tank.py \
   --walls closed --initialization algebraic --mode solve \
   --mesh-size 0.25 --time-step 0.01 --save-step 0.01 \
   --final-time 0.02 --output-dir outputs/sloshing_tank/weak_mass_trial
 ```
 
-Sans cette variable, l'ancien assemblage de masse + jacobien par
-différences finies est strictement conservé.
+Sans cette variable, SCRIMP v1.3.2 active déjà la voie faible sur
+les briques éligibles (`auto`). Pour comparer à l'ancienne voie
+matricielle avec différences finies, fixer explicitement
+`SCRIMP_NONLINEAR_MASS_WEAK=0`. La sélection intégrale des formes
+admissibles et le repli sûr restent obligatoires.
 
 ## Principe physique
 

@@ -3,10 +3,10 @@
 All research on the translating sloshing tank takes place **only** on
 [`research/sloshing-tank`](https://github.com/g-haine/scrimp/tree/research/sloshing-tank).
 This branch is a stand-alone research workspace, **not a feature branch
-to merge into `master`**. The first qualified numerical dependencies
-are the publicly released SCRIMP **1.3.1**, but the dependency can
-change independently of this branch name, source file and output layout.
-The necessary SCRIMP API is `dt_variables=(...)` (available since 1.3.1).
+to merge into `master`**. The current baseline is the officially released **SCRIMP 1.3.2**
+(tag `v1.3.2`). The original selective-rate `dt_variables=(...)`
+API was introduced in 1.3.1. The research branch name, model file and
+output paths are deliberately version-independent.
 
 There is **one research Python file**:
 [`sandbox/sloshing_tank.py`](sloshing_tank.py). It contains the coupled
@@ -40,9 +40,13 @@ S.Brick(
 )
 ```
 
-The nonlinear mass and global algebraic tank velocity require
-`init_step_ts_type="pseudo"`: the default linear-only algebraic
-initialization is not appropriate for this coupled model.
+SCRIMP 1.3.2 supports the generic `init_step_ts_type="algebraic"`
+for this qualified nonlinear, semi-explicit constrained DAE. Its
+differential initial data are preserved rather than relaxed. The
+existing one-file simulation still defaults explicitly to `pseudo`
+for reproducibility of earlier runs; use `--initialization algebraic`
+to select the v1.3.2 consistent initializer. The admissibility limits
+for other models are documented in the stable release.
 
 ## Local-first workflow: one SCRIMP folder, one compiled image
 
@@ -66,6 +70,7 @@ Compile the numerical image locally from this checkout:
 
 ```bash
 # Explicitly uses YOUR Git working tree; does not pull the SCRIMP GHCR image.
+# Build from local SCRIMP 1.3.2 sources, without pulling the SCRIMP GHCR image.
 # First build compiles patched GetFEM and PETSc Python bindings.
 # Native PETSc/SLEPc/MUMPS packages are installed by micromamba.
 # A rebuilt image reuses BuildKit native compilation caches.
@@ -73,12 +78,30 @@ bash scripts/build-scrimp-local.sh
 ```
 
 The stable local image name is `scrimp-mpi:research`, independent
-of SCRIMP's version. `SCRIMP_LOCAL_IMAGE` changes the tag if needed.
+of SCRIMP's version. The rebuilt local image is labeled
+`org.opencontainers.image.version=1.3.2`; the runner refuses older
+images left under that tag. `SCRIMP_LOCAL_IMAGE` changes the tag if needed.
 The build script stages a **small tracked-source-only directory**
 outside your repository; this protects large untracked simulation
 outputs against accidental Docker context transfer. It never uses the
 live repository as `docker build ... .`, never pushes to GHCR, and
 never removes images or BuildKit caches.
+
+## VS Code: one research workspace and one local image
+
+Open the root of your **existing** `research/sloshing-tank` checkout
+in VS Code and invoke **Dev Containers: Reopen in Container**. The
+research-root `.devcontainer/devcontainer.json` chooses the locally
+built `scrimp-mpi:research` image (not GHCR). Build it first with the
+command above. VS Code mounts the same local repository at `/work`,
+with Python from `/opt/conda/envs/scrimp/bin/python`; all `outputs/`
+and `sandbox/outputs/` remain on the host. There is no separate project
+per simulation and no need to modify the stable `master` checkout.
+
+After updating, run
+`python -m unittest -v tests.test_sloshing_v132_environment tests.test_sloshing_runtime_version`
+before the short native pilot. Use `--walls closed --initialization
+algebraic` for the newly qualified generic initializer.
 
 Run one numerical pilot from your single repository:
 

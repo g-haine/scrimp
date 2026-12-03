@@ -1,21 +1,7 @@
 name: Nonlinear mass — GetFEM direct weak assembly research
 
 on:
-  push:
-    branches:
-      - research/sloshing-tank
-    paths:
-      - "sandbox/probe_v131_exact_partial_mass_weak.py"
-      - "sandbox/probe_partial_dt_mass_native.py"
-      - "scrimp/utils/weak_mass_expression.py"
-      - "scrimp/utils/weak_mass_backend.py"
-      - "scrimp/dphs.py"
-      - "tests/test_weak_mass_full_ts.py"
-      - "sandbox/bench_issue39_callbacks.py"
-      - "sandbox/sloshing_tank.py"
-      - "tests/test_sloshing_runtime_version.py"
-      - "tests/test_weak_mass_expression.py"
-      - ".github/workflows/getfem-direct-mass-research.yml"
+  # Manual-only research qualification: save GitHub Actions for explicit runs.
   workflow_dispatch:
 
 jobs:
@@ -25,7 +11,7 @@ jobs:
     permissions:
       contents: read
     env:
-      SCRIMP_IMAGE: ghcr.io/g-haine/scrimp:1.3.1
+      SCRIMP_IMAGE: ghcr.io/g-haine/scrimp:1.3.2
     steps:
       - uses: actions/checkout@v4
       - run: python -m py_compile sandbox/probe_v131_exact_partial_mass_weak.py sandbox/probe_partial_dt_mass_native.py scrimp/utils/weak_mass_backend.py tests/test_weak_mass_full_ts.py sandbox/bench_issue39_callbacks.py

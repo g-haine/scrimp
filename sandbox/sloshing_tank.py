@@ -10,7 +10,7 @@
 
 THIS FILE DOES THE WHOLE JOB:
     1. Describe the *original* physical variables and the energy.
-    2. Build the coupled 1-D fluid PDE + rigid-tank ODE in SCRIMP 1.3.1.
+    2. Build the coupled 1-D fluid PDE + rigid-tank ODE in SCRIMP 1.3.2.
     3. Integrate with PETSc Crank--Nicolson (or optional BDF2).
     4. Extract *computed* GetFEM fields and physical energy diagnostics.
     5. Save an NPZ, a balance CSV, a PNG, and an animated GIF.
@@ -63,7 +63,7 @@ RESEARCH STATUS / PHYSICAL WARNING:
     energy budget, convergence); CN with a nonlinear Hamiltonian does not
     imply exact discrete energy conservation.
 
-MINIMUM USER WORKFLOW (with SCRIMP >=1.3.1 numerical environment):
+MINIMUM USER WORKFLOW (with SCRIMP >=1.3.2 numerical environment):
     python sandbox/sloshing_tank.py --mode both --final-time 0.1 \\
         --time-step 0.002 --output-dir outputs/sloshing_tank
 
@@ -368,9 +368,9 @@ def sloshing_tank(
     # Validate the version of the actual imported source. Editable
     # checkouts can coexist with older installed wheel metadata.
     scrimp_version = _runtime_scrimp_version(S)
-    if tuple(int(x) for x in scrimp_version.split(".")[:3]) < (1, 3, 1):
+    if tuple(int(x) for x in scrimp_version.split(".")[:3]) < (1, 3, 2):
         raise RuntimeError(
-            f"SCRIMP >=1.3.1 required, got {scrimp_version} "
+            f"SCRIMP >=1.3.2 required, got {scrimp_version} 
             f"from {Path(S.__file__).resolve()}"
         )
 
@@ -1190,7 +1190,7 @@ def main(argv: list[str] | None = None) -> None:
         save_npz(data, planned[0])
         save_csv(data, planned[1])
         # Retain exact user inputs and computed error metrics in plain JSON.
-        metadata = {"scrimp_minimum": "1.3.1", "state": "alpha_h, alpha_2, P, D",
+        metadata = {"scrimp_minimum": "1.3.2", "state": "alpha_h, alpha_2, P, D",
                     "mesh_size": args.mesh_size, "time_step": args.time_step,
                     "save_step": args.save_step or args.time_step,
                     "final_time": args.final_time, "adaptive": args.adaptive,

@@ -108,8 +108,11 @@ contraintes cachées. Le pilote natif, \(h=0{,}25\), obtient :
 
 La baisse du nombre d'itérations **n'est pas** une preuve de gain
 équivalent en temps CPU ou en mémoire : les coûts unitaires diffèrent.
-La méthode creuse reste un prototype de recherche tant que plusieurs
-modèles et des maillages plus grands n'ont pas été qualifiés.
+La voie dense/creuse générique est désormais livrée dans SCRIMP
+v1.3.2 pour les classes de DAE explicitement qualifiées. Les
+configurations de grande taille, les DAE d'indice supérieur et les
+autres familles de contraintes restent des travaux de recherche;
+les gains de temps et de mémoire doivent être mesurés séparément.
 
 Voir également [l'analyse des noyaux et du conditionnement du KKT](DAE_AUGMENTED_KKT_STRUCTURE_RESEARCH.md).
 

@@ -42,6 +42,15 @@ if ! "${DOCKER[@]}" image inspect "$IMAGE" >/dev/null 2>&1; then
     exit 2
 fi
 
+# Refuse to launch the old research image after updating the Git checkout.
+IMAGE_VERSION="$("${DOCKER[@]}" image inspect --format \
+    '{{ index .Config.Labels "org.opencontainers.image.version" }}' "$IMAGE")"
+if [[ "$IMAGE_VERSION" != "1.3.2" ]]; then
+    echo "ERROR: image $IMAGE is version ${IMAGE_VERSION}, expected 1.3.2." >&2
+    echo "Rebuild locally: bash scripts/build-scrimp-local.sh" >&2
+    exit 2
+fi
+
 # Use the host identity to keep output files writable outside Docker.
 # Use the Conda environment's absolute binary paths to avoid requiring
 # micromamba shell activation for the arbitrary user's uid.

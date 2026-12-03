@@ -43,6 +43,12 @@ if [[ "$(git rev-parse --show-toplevel)" != "$ROOT" ]]; then
     exit 2
 fi
 
+# Require the published numerical code version, while still compiling
+# ALL native GetFEM/PETSc dependencies locally and reusing BuildKit caches.
+if ! grep -Eq '^[[:space:]]*version[[:space:]]*=[[:space:]]*"1[.]3[.]2"' setup.py; then
+    echo "ERROR: expected SCRIMP 1.3.2 source; sync research/sloshing-tank first." >&2
+    exit 2
+fi
 REV="$(git rev-parse HEAD)"
 # The audit stages tracked files from the actual working tree. Make any
 # uncommitted library changes explicit rather than claiming exact Git

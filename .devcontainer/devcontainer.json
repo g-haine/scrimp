@@ -1,0 +1,34 @@
+{
+  "name": "SCRIMP research — v1.3.2 (local Docker)",
+  "image": "scrimp-mpi:research",
+  "workspaceFolder": "/work",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/work,type=bind",
+  "remoteUser": "mambauser",
+  "updateRemoteUserUID": true,
+  "runArgs": [
+    "--init"
+  ],
+  "remoteEnv": {
+    "PATH": "/opt/conda/envs/scrimp/bin:${containerEnv:PATH}",
+    "PYTHONPATH": "/work"
+  },
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "python.defaultInterpreterPath": "/opt/conda/envs/scrimp/bin/python",
+        "python.condaPath": "/bin/micromamba",
+        "python.locator": "js",
+        "python.terminal.activateEnvironment": false,
+        "python.useEnvironmentsExtension": false,
+        "python.analysis.extraPaths": [
+          "/work"
+        ],
+        "python.testing.pytestEnabled": false
+      },
+      "extensions": [
+        "ms-python.python",
+        "ms-python.debugpy"
+      ]
+    }
+  }
+}

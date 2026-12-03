@@ -24,7 +24,7 @@ class SloshingRuntimeVersionTests(unittest.TestCase):
             __file__=str(ROOT / "scrimp" / "__init__.py")
         )
         with patch("importlib.metadata.version", return_value="1.2.0") as metadata:
-            self.assertEqual(_runtime_scrimp_version(source), "1.3.1")
+            self.assertEqual(_runtime_scrimp_version(source), "1.3.2")
             metadata.assert_not_called()
 
     def test_installed_wheel_still_uses_its_own_version(self):
