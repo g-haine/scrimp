@@ -15,6 +15,8 @@ writers racing under MPI. This is a SOLVER/DAE smoke, not a complete
 MPI-qualified physical result or saved-field parity comparison.
 """
 import argparse
+import hashlib
+import json
 from pathlib import Path
 
 import numpy as np
@@ -28,9 +30,54 @@ def require(result, condition, message):
         raise RuntimeError(f"{message}; result={result}")
 
 
+
+def check_accepted_state_parity(t, z, t_ref, z_ref, *, atol=1e-9, rtol=1e-9):
+    """Fail closed on different FE time grids, DOF layouts or coefficients.
+
+    Both trajectories are FULL accepted SCRIMP global state snapshots
+    (not visualization samples). Per-entry criterion mirrors np.allclose:
+    abs(z-z_ref) <= atol + rtol*abs(z_ref).
+    This is an external parity diagnostic, not a DAE tolerance change.
+    """
+    t = np.asarray(t, dtype=np.float64)
+    z = np.asarray(z, dtype=np.float64)
+    t_ref = np.asarray(t_ref, dtype=np.float64)
+    z_ref = np.asarray(z_ref, dtype=np.float64)
+    if (t.ndim != 1 or t_ref.ndim != 1 or z.ndim != 2 or z_ref.ndim != 2
+            or not len(t) or z.shape[0] != len(t)
+            or z_ref.shape[0] != len(t_ref) or z.shape != z_ref.shape
+            or not all(np.isfinite(a).all() for a in (t,z,t_ref,z_ref))
+            or not np.all(np.diff(t) > 0) or not np.all(np.diff(t_ref) > 0)):
+        raise RuntimeError("Physical MPI FE state parity: shape/time/finite invalid")
+    if not np.allclose(t, t_ref, rtol=0., atol=1e-12):
+        raise RuntimeError("Physical MPI FE state parity: accepted time grids differ")
+    diff = np.abs(z-z_ref)
+    threshold = atol + rtol*np.abs(z_ref)
+    failed = diff > threshold
+    worst = float(np.max(diff))
+    worst_rel = float(np.max(
+        diff/np.maximum(np.abs(z_ref),1.0)))
+    if np.any(failed):
+        time_index, dof_index = np.unravel_index(
+            np.argmax(diff / np.maximum(threshold, np.finfo(float).tiny)),
+            diff.shape)
+        raise RuntimeError(
+            f"Physical MPI FE state parity failed: "
+            f"max_abs={worst:.9g}, max_scaled={worst_rel:.9g}, "
+            f"time_index={time_index}, dof_index={dof_index}, "
+            f"delta={diff[time_index,dof_index]:.9g}, "
+            f"allowed={threshold[time_index,dof_index]:.9g}")
+    return {"max_abs_dof_difference":worst,
+            "max_scaled_dof_difference":worst_rel,
+            "atol":float(atol), "rtol":float(rtol),
+            "states":int(len(t)), "dofs":int(z.shape[1])}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-root", type=Path, required=True)
+    parser.add_argument("--reference-state-file", type=Path,
+                        help="Previously saved MPI=1 native_states.npz")
     args = parser.parse_args()
     comm = MPI.COMM_WORLD
     rank, size = comm.rank, comm.size
@@ -92,9 +139,49 @@ def main():
             or not np.isclose(t[-1], 0.002, rtol=0., atol=1e-10)):
         raise RuntimeError(f"PETSc accepted time history invalid on rank {rank}: {t}")
 
+    # SCRIMP's in-memory trajectory backend retains the full GetFEM
+    # state vector on every rank. This is a tiny RESEARCH comparison;
+    # neither solver matrices nor spectral eigenvectors are gathered.
+    states = np.stack(
+        [np.asarray(z, dtype=np.float64).reshape(-1)
+         for z in model.solution["z"]], axis=0)
+    if (states.shape != (t.size, 658)
+            or not np.isfinite(states).all()):
+        raise RuntimeError(
+            f"Physical MPI accepted FE states invalid on rank {rank}: "
+            f"{states.shape}")
+    state_fingerprint = hashlib.sha256(
+        np.ascontiguousarray(states).view(np.uint8)).hexdigest()
+    signatures = comm.allgather(state_fingerprint)
+
+    # Measure per-DOF MPI spread (small states only); no rank-only
+    # GetFEM calls and no writing by multiple ranks.
+    states_min = np.empty_like(states)
+    states_max = np.empty_like(states)
+    comm.Allreduce(states, states_min, op=MPI.MIN)
+    comm.Allreduce(states, states_max, op=MPI.MAX)
+    mpi_max_spread = float(np.max(states_max-states_min))
+    if mpi_max_spread > 1e-9 + 1e-9*float(np.max(np.abs(states_max))):
+        raise RuntimeError(
+            f"Physical MPI ranks disagree on complete FE states: "
+            f"max_spread={mpi_max_spread:.9g}")
+
+    parity = None
+    if args.reference_state_file is not None:
+        # Identical on-disk read-only MPI=1 reference on each rank.
+        # This is NOT a gather of distributed FE matrices or vectors.
+        with np.load(args.reference_state_file, allow_pickle=False) as ref:
+            if "time" not in ref.files or "z" not in ref.files:
+                raise RuntimeError("Reference archive missing time/z arrays")
+            parity = check_accepted_state_parity(
+                t, states, ref["time"], ref["z"])
+
     local = dict(rank=rank, status=init.get("status"),
                  init_full=full, init_tangency=tangent,
                  init_algebraic=algebraic, times=t.tolist(),
+                 state_sha256=state_fingerprint,
+                 rank_max_spread=mpi_max_spread,
+                 parity=parity,
                  last_ts_reason=int(getattr(model, "last_ts_converged_reason", 0)))
     evidence = comm.gather(local, root=0)
     if rank == 0:
@@ -111,7 +198,41 @@ def main():
             f"max_initial_tangency={max(x['init_tangency'] for x in evidence):.9g} "
             f"max_initial_alg={max(x['init_algebraic'] for x in evidence):.9g}",
             flush=True)
-        print("NOT_YET_QUALIFIED physical MPI energy/field/wall diagnostics",
+        print(
+            "PASS_ISSUE43_PHYSICAL_MPI_FE_STATE_CONSISTENCY "
+            f"mpi={size} states={len(t)} dofs={states.shape[1]} "
+            f"bitwise_equal={len(set(signatures)) == 1} "
+            f"max_spread={mpi_max_spread:.9g}",
+            flush=True)
+        if args.reference_state_file is not None:
+            max_abs=max(x["parity"]["max_abs_dof_difference"]
+                        for x in evidence)
+            max_rel=max(x["parity"]["max_scaled_dof_difference"]
+                        for x in evidence)
+            print(
+                "PASS_ISSUE43_PHYSICAL_MPI_FE_REFERENCE_PARITY "
+                f"mpi={size} max_abs={max_abs:.9g} "
+                f"max_scaled={max_rel:.9g}",
+                flush=True)
+        # One rank only writes diagnostic evidence, preserving MPI safety.
+        np.savez_compressed(root/"native_states_rank0.npz", time=t, z=states)
+        (root/"mpi_parity_report.json").write_text(
+            json.dumps({
+                "status":"PASS_SOLVER_AND_FE_PARITY",
+                "mpi_ranks":size,
+                "reference_state_file":(
+                    str(args.reference_state_file)
+                    if args.reference_state_file is not None else None),
+                "ranks_bitwise_equal":len(set(signatures)) == 1,
+                "max_mpi_state_spread":mpi_max_spread,
+                "ranks":evidence,
+                "caveats":[
+                    "Physical field, mass, energy and wall diagnostics not re-evaluated in MPI.",
+                    "Direct run only: PFEM resistive port not yet MPI qualified.",
+                    "The numeric EPS shift remains a user-supplied research parameter.",
+                ],
+            }, indent=2)+"\n", encoding="utf-8")
+        print("NOT_YET_QUALIFIED physical MPI mass/energy/wall diagnostics",
               flush=True)
 
 
