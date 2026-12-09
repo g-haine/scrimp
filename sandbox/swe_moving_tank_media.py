@@ -76,6 +76,34 @@ def plot_report_figures(data: dict[str, np.ndarray], cfg: Physics,
     plt.close(fig)
 
 
+def plot_hydrostatic_wall_magnitudes(ax, t, left_N, right_N):
+    """Plot two large, potentially coincident wall forces visibly.
+
+    Left/right positive pressure-force MAGNITUDES are NOT the net
+    signed tank force. When the liquid is symmetric they overlap,
+    so the right-hand series is drawn last with visible hollow markers.
+    """
+    t=np.asarray(t,dtype=float)
+    left=np.asarray(left_N,dtype=float)
+    right=np.asarray(right_N,dtype=float)
+    if (t.ndim!=1 or left.shape!=t.shape or right.shape!=t.shape
+            or not np.isfinite(t).all() or not np.isfinite(left).all()
+            or not np.isfinite(right).all()):
+        raise ValueError("Invalid native hydrostatic wall-pressure histories")
+    marks=max(1,len(t)//12)
+    l,=ax.plot(t,left/1000.,color="C0",lw=2,zorder=2,
+               label="Paroi gauche : amplitude de pression")
+    r,=ax.plot(t,right/1000.,color="C1",ls="--",lw=1.6,zorder=5,
+               marker="o",markevery=marks,markersize=4.5,
+               markerfacecolor="white",markeredgecolor="C1",
+               label="Paroi droite : amplitude de pression")
+    ax.set(title="Forces hydrostatiques individuelles (sens opposés)",
+           ylabel="Amplitude [kN]")
+    ax.legend(fontsize=8,loc="best")
+    ax.grid(alpha=0.25)
+    return l,r
+
+
 def visualize_wall_and_power(rows: list[dict], folder: Path, label: str) -> list[str]:
     """Four annotated native-history PNGs for team review."""
     import matplotlib
@@ -120,20 +148,50 @@ def visualize_wall_and_power(rows: list[dict], folder: Path, label: str) -> list
     name="05_accepted_state_energy_ledger.png"
     fig.savefig(folder/name,dpi=160);plt.close(fig);names.append(name)
 
-    fig, axs=plt.subplots(2,1,figsize=(11,7.5),sharex=True,constrained_layout=True)
-    axs[0].plot(t,col("F_hydro_on_tank_N"),label="Hydrostatic tank force (pressure expression)")
-    axs[0].plot(t,col("Y_weak_sum_N"),label="Sum of weak wall multipliers")
-    axs[0].plot(t,col("n_tau_grad_L_N"),label="Viscous normal action L (gradient)")
-    axs[0].plot(t,col("n_tau_grad_R_N"),label="Viscous normal action R (gradient)")
-    axs[0].set(ylabel="Separate force-like terms [N]",
-               title="Wall contributions — DO NOT ADD AS A CERTIFIED TOTAL FORCE")
-    axs[0].legend(fontsize=8,loc="best")
-    axs[1].plot(t,col("P_Y_relative_W"),label="Wall multiplier × relative velocity")
-    axs[1].plot(t,col("P_visc_grad_relative_W"),label="Viscous gradient × relative velocity")
-    if "P_er_relative_W" in rows[0]:
-        axs[1].plot(t,col("P_er_relative_W"),linestyle="--",label="Resistive-port e_r × relative velocity")
-    axs[1].set(xlabel="Time [s]",ylabel="Relative wall power [W]")
+    # Do NOT hide two ~11 kN opposing pressure forces by plotting
+    # only their ~1e-10 N numerical resultant on a +/-0.7 N axis.
+    # Magnitudes and signed resultant are different physical objects.
+    pL=col("p_hydro_L_N")
+    pR=col("p_hydro_R_N")
+    hydro_net=col("F_hydro_on_tank_N")
+    if not np.allclose(hydro_net,pR-pL,rtol=0.,atol=1e-9):
+        raise ValueError("Hydrostatic resultant inconsistent with two wall pressures")
+    fig,axs=plt.subplots(3,1,figsize=(12,11),sharex=True,
+                         constrained_layout=True)
+    plot_hydrostatic_wall_magnitudes(axs[0],t,pL,pR)
+    viscL=col("n_tau_grad_L_N")
+    viscR=col("n_tau_grad_R_N")
+    multipliers=col("Y_weak_sum_N")
+    marks=max(1,len(t)//12)
+    axs[1].plot(t,viscL,color="C2",lw=1.9,
+                label="Action visqueuse normale gauche")
+    axs[1].plot(t,viscR,color="C3",lw=1.9,
+                label="Action visqueuse normale droite")
+    axs[1].plot(t,multipliers,color="C1",ls="--",lw=1.5,
+                marker="s",markevery=marks,markersize=3.5,
+                markerfacecolor="white",zorder=4,
+                label="Somme des multiplicateurs faibles")
+    axs[1].plot(t,hydro_net,color="C0",ls=":",lw=1.8,zorder=5,
+                marker="o",markevery=marks,markersize=4,
+                markerfacecolor="white",
+                label="Résultante hydrostatique p_R - p_L")
+    axs[1].set(ylabel="Contributions signées [N]",
+               title="Résultante et termes visqueux : NE PAS sommer comme force totale")
     axs[1].legend(fontsize=8,loc="best")
+    cancellation=f"max |p_R - p_L| = {np.max(np.abs(hydro_net)):.3g} N"
+    axs[1].text(.02,.04,cancellation,transform=axs[1].transAxes,
+                fontsize=9,ha="left",va="bottom",
+                bbox={"facecolor":"white","alpha":.85,"edgecolor":"none"})
+    axs[2].plot(t,col("P_Y_relative_W"),
+                label="Multiplicateur × vitesse relative à la paroi")
+    axs[2].plot(t,col("P_visc_grad_relative_W"),
+                label="Gradient visqueux × vitesse relative")
+    if "P_er_relative_W" in rows[0]:
+        axs[2].plot(t,col("P_er_relative_W"),ls="--",
+                    label="Port résistif e_r × vitesse relative")
+    axs[2].set(xlabel="Temps [s]",ylabel="Puissance relative [W]",
+               title="Puissances de paroi (sans postuler une force totale)")
+    axs[2].legend(fontsize=8,loc="best")
     for ax in axs:ax.grid(alpha=0.25)
     name="06_wall_terms_not_total_force.png"
     fig.savefig(folder/name,dpi=160);plt.close(fig);names.append(name)
@@ -400,7 +458,7 @@ def render_html_overview(report: dict, graphics: list[str], gifs: list[str]) -> 
         "15_spinup_direct_resistive_port_parity.png":"Equivalent viscous representations within PFEM during spin-up",
         "04_resistive_port_power.png":"Native dissipative power and explicit resistive-port identity",
         "05_accepted_state_energy_ledger.png":"Hamiltonian/work/dissipation: accepted-state diagnostic",
-        "06_wall_terms_not_total_force.png":"Hydrostatic, viscous and multiplier terms (not a total-force claim)",
+        "06_wall_terms_not_total_force.png":"Left/right hydrostatic pressure forces, near-zero resultant, viscous terms and wall powers (not total force)",
         "07_mass_and_candidate_momentum.png":"Mass conservation and reconstructed BDF candidate",
         "08_fluid_space_time_native_samples.png":"Depth and relative velocity, accepted FE samples",
         "09_direct_vs_resistive_port.png":"Direct versus resistive-port energy, dissipation and reactions",
