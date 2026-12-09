@@ -1082,6 +1082,35 @@ def spinup_constant_inertia_reference(time, cfg: Physics) -> np.ndarray:
                      -ramp*np.exp(-t/ramp))/(feedback-ramp))
 
 
+def plot_spinup_tracking_curves(ax, t, command, ideal_spin, omega,
+                                target):
+    """Show near-coincident real and approximate speed curves distinctly.
+
+    The analytical constant-inertia curve and the native PFEM trajectory
+    may differ by less than a line width: draw the actual solution first,
+    then the dashed/orange reference ABOVE it, with sparse hollow markers.
+    Explicit colors keep the legend stable irrespective of plot order.
+    """
+    t=np.asarray(t,dtype=float)
+    markers=max(1,len(t)//12)
+    artists={}
+    artists["command"],=ax.plot(
+        t,command,color="C0",lw=1.9,zorder=2,
+        label="Consigne instantanée ω_cmd(t)")
+    artists["actual"],=ax.plot(
+        t,omega,color="C2",lw=2.2,zorder=3,
+        label="Vitesse réelle issue de PFEM")
+    artists["reference"],=ax.plot(
+        t,ideal_spin,color="C1",ls="--",lw=1.7,zorder=5,
+        marker="o",markevery=markers,markersize=5,
+        markerfacecolor="white",markeredgecolor="C1",
+        label="Référence à inertie constante (orange)")
+    artists["target"]=ax.axhline(
+        target,color="C0",ls=":",lw=1.8,zorder=1,
+        label="Cible asymptotique t → ∞")
+    return artists
+
+
 def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
                            folder: Path, *, no_gifs: bool,
                            gif_frames: int, gif_fps: int) -> tuple[list[str], list[str]]:
@@ -1142,10 +1171,8 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
 
     fig,axs=plt.subplots(3,2,figsize=(14,11),sharex=True,
                          constrained_layout=True)
-    axs[0,0].plot(t,omega,label="ω calculé (modèle couplé PFEM)")
-    axs[0,0].plot(t,command,ls="--",label="Consigne instantanée")
-    axs[0,0].plot(t,ideal_spin,ls="-.",label="Réponse à inertie constante")
-    axs[0,0].axhline(cfg.spinup_target_spin,ls=":",label="Cible asymptotique")
+    plot_spinup_tracking_curves(
+        axs[0,0],t,command,ideal_spin,omega,cfg.spinup_target_spin)
     axs[0,0].set(ylabel="Vitesse angulaire [rad/s]",title="Montée en rotation")
     axs[0,0].legend(fontsize=8)
     axs[0,1].plot(t,torque,label="Couple extérieur effectivement appliqué")
@@ -1178,10 +1205,8 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
     # or DAE failure. Plot each of the three distinct tracking errors.
     fig,ax=plt.subplots(3,1,figsize=(11,10),sharex=True,
                         constrained_layout=True)
-    ax[0].plot(t,command,label="Consigne commandée ω_cmd(t)")
-    ax[0].plot(t,ideal_spin,ls="-.",label="Réponse idéale à I_ref constant")
-    ax[0].plot(t,omega,label="Vitesse réelle issue de PFEM")
-    ax[0].axhline(cfg.spinup_target_spin,ls=":",label="Cible t → ∞")
+    plot_spinup_tracking_curves(
+        ax[0],t,command,ideal_spin,omega,cfg.spinup_target_spin)
     ax[0].set(ylabel="ω [rad/s]",
               title="Consigne et réponse au couple extérieur : trois objets distincts")
     ax[0].legend(fontsize=9)
@@ -1196,7 +1221,7 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
                label="Modèle couplé - approximation à inertie constante")
     ax[2].axhline(0,ls=":",lw=1)
     ax[2].set(ylabel="Écart [rad/s]",xlabel="Temps [s]",
-              title="Écart de modèle et d'intégration, non un test d'erreur PFEM")
+              title="Zoom sur l'écart réel − référence (échelle verticale adaptée)")
     ax[2].legend(fontsize=9)
     for axes in ax: axes.grid(alpha=.3)
     fig.suptitle("La réponse idéale n'est PAS une solution exacte du modèle couplé",
