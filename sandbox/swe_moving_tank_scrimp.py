@@ -57,8 +57,11 @@ The historical direct/PFEM reference was native-qualified through P1-D3.
 
 Critical interpretation limits
 ------------------------------
-* Saved-state BE/BDF2 derivatives are reconstructions, NOT measured PETSc
-  internal TS-stage/startup derivatives. The first step is reported separately.
+* The FIRST saved-state derivative is a backward endpoint chord, NOT the
+  actual BDF2 startup rate: PETSc internally takes a BE half-stage then
+  BDF2 to the first accepted endpoint. Later saved-state derivatives
+  use variable-step BDF2 weights. Neither is directly a PETSc TS stage
+  measurement. The chord must NOT be interpreted as a power-balance failure.
 * The energy ledger integrates accepted-state power with trapezoidal time
   quadrature. Its observed near-quadratic decay is NOT an exact discrete
   Hamiltonian identity or a proven full-state convergence order.
@@ -71,7 +74,8 @@ Critical interpretation limits
 
 The technical baseline, source SHA-256, native results and regression gates
 are documented in sandbox/README_swe_moving_tank.md and
-sandbox/SWE_MOVING_TANK_P1_AUDIT.md. No SCRIMP library edits are required.
+sandbox/SWE_MOVING_TANK_P1_AUDIT.md. The optional refined startup uses
+research-only SCRIMP DPHS scheduling hooks; no production defaults change.
 """
 
 from __future__ import annotations
