@@ -139,6 +139,30 @@ def test_spinup_synthetic_evidence() -> None:
     assert applied_torque(0.5,0.,cfg)>0
     assert "om" in torque_macro_expression(cfg)
     assert "exp(-t/" in torque_macro_expression(cfg)
+    # This is ONLY a controlled constant-inertia ODE reference, not
+    # a fabricated PFEM trajectory or a hard physical acceptance gate.
+    checkpoints=np.asarray([0.,.08,2.,5.,8.])
+    reference=spinup_constant_inertia_reference(checkpoints,cfg)
+    expected=cfg.spinup_target_spin*(
+        1.-np.exp(-checkpoints/cfg.spinup_relaxation_time))**2
+    np.testing.assert_allclose(reference,expected,rtol=0.,atol=1e-14)
+    equal_cfg=Physics(initial_spin=0.,bump_height=0.,
+                      spinup_target_spin=.8,spinup_ramp_time=1.,
+                      spinup_relaxation_time=1.)
+    equal_time_reference=spinup_constant_inertia_reference(checkpoints,equal_cfg)
+    np.testing.assert_allclose(
+        equal_time_reference,
+        .8*(1.-np.exp(-checkpoints)*(1.+checkpoints)),
+        rtol=0.,atol=1e-14)
+    assert np.isclose(reference[2],.5981160584378985,atol=1e-12)
+    assert reference[0]==0.
+    assert 0.79<reference[3]<.8
+    try:
+        spinup_constant_inertia_reference(np.array([-1.]),cfg)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Reject negative reduced tracking times")
     audit=verify_spinup_fields(synthetic,cfg)
     assert audit["status"]=="PASS_SPINUP_EVIDENCE_INTEGRITY"
     assert audit["equilibrium_status"]=="NEAR_STEADY_PARABOLA"
@@ -178,7 +202,7 @@ def test_spinup_synthetic_evidence() -> None:
         folder=Path(work)
         png,gif=render_spinup_evidence(
             synthetic,cfg,folder,no_gifs=False,gif_frames=3,gif_fps=2)
-        assert len(png)==3 and len(gif)==1
+        assert len(png)==4 and len(gif)==1
         for item in png+gif:
             file=folder/item
             assert file.is_file() and file.stat().st_size>1000
@@ -216,7 +240,8 @@ def test_spinup_synthetic_evidence() -> None:
             assert "mismatched FE/BDF" in str(exc)
         else:
             raise AssertionError("Reject invalid BDF startup comparison")
-    print("[OK] Spin-up torque/work/energy, flat rest, reference parabola, "
+    print("[OK] Spin-up torque/work/energy, flat rest, time-constant "
+          "tracking reference and limits, reference parabola, "
           "unreached flag and saved-state PNG/GIF")
 
 
