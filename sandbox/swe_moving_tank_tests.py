@@ -130,6 +130,8 @@ def test_spinup_synthetic_evidence() -> None:
         "input_power":power,"viscous_power":visc,
         "input_work":work,"cumulative_viscous_loss":loss,
         "energy":energy,"energy_ledger":energy-energy[0]-work+loss,
+        "Ptheta":cumtrapz(t,torque),
+        "theta_effort":np.zeros_like(t),
         "wall_u_left":np.zeros_like(t),
         "wall_u_right":np.zeros_like(t),
     }
@@ -551,7 +553,7 @@ def verify_spinup_fields(data: dict[str, np.ndarray], cfg: Physics) -> dict:
             "spinup_max_abs_relative_speed_mps",
             "viscous_power","input_power","input_work",
             "cumulative_viscous_loss","energy","energy_ledger",
-            "wall_u_left","wall_u_right")
+            "Ptheta","theta_effort","wall_u_left","wall_u_right")
     missing=[key for key in needed if key not in data]
     if missing:
         raise AssertionError(f"Missing spin-up evidence fields: {missing}")
@@ -609,6 +611,15 @@ def verify_spinup_fields(data: dict[str, np.ndarray], cfg: Physics) -> dict:
     assert_match("energy ledger",arrays["energy_ledger"],
                  ledger,rtol=1e-8,atol=1e-8)
     mass=arrays["mass"]
+    expected_initial_mass=cfg.rho*cfg.width*cfg.length*cfg.mean_depth
+    if abs(mass[0]-expected_initial_mass)>1e-8*expected_initial_mass:
+        raise AssertionError("Native initial water mass does not match the flat tank")
+    # Canonical angular momentum equation:
+    # Ptheta_dot = M_applied - e_theta. The trapezoidal mismatch below
+    # is an observed time-discretization ledger, NOT an exact TS stage test.
+    angular_momentum_ledger=(
+        arrays["Ptheta"]-arrays["Ptheta"][0]
+        -cumtrapz(t,torque-arrays["theta_effort"]))
     mass_drift=float(np.max(np.abs(mass-mass[0]))/max(1.,abs(mass[0])))
     wall_slip=float(max(np.max(np.abs(arrays["wall_u_left"])),
                         np.max(np.abs(arrays["wall_u_right"]))))
@@ -652,6 +663,10 @@ def verify_spinup_fields(data: dict[str, np.ndarray], cfg: Physics) -> dict:
         "total_external_work_J":float(work[-1]),
         "total_viscous_loss_J":float(loss[-1]),
         "final_accepted_node_energy_ledger_defect_J":float(ledger[-1]),
+        "final_angular_momentum_trapezoid_ledger_defect_kg_m2_s":float(
+            angular_momentum_ledger[-1]),
+        "max_abs_angular_momentum_trapezoid_ledger_defect_kg_m2_s":float(
+            np.max(np.abs(angular_momentum_ledger))),
         "profile_norm_type":"sampled xi trapezoidal RMS; not FE-native",
         "energy_ledger_type":"accepted-node trapezoidal; not PETSc TS stage",
     }
