@@ -103,7 +103,7 @@ def _small_singular_vectors(slepc, op, nsv, prefix, keep):
                 # Examine the available spectral data without weakening the
                 # positive-gap or physical-kernel acceptance certificates.
                 available = []
-                for i in range(min(nconv, nsv + 4)):
+                for i in range(min(nconv, 2 * nsv)):
                     available.append(float(svd.getSingularTriplet(i, left, right)))
                 raise UnsupportedDistributedRankReduction(
                     f"SLEPc {prefix}: reason={reason}, "
