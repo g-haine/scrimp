@@ -15,6 +15,7 @@ The enclosing rank-reduced solver retains original KKT/IFunction gates.
 import os
 
 import numpy as np
+from mpi4py import MPI
 from petsc4py import PETSc
 
 
@@ -53,16 +54,17 @@ def _scatter_block(eigenvector, matrix, column_is, left):
     lo, hi = result.getOwnershipRange()
     target_indices = np.arange(lo, hi, dtype=PETSc.IntType)
     source_indices = np.asarray(column_is.getIndices(), dtype=PETSc.IntType)
-    if source_indices.size != target_indices.size:
+    # Guard layout errors *collectively*; a rank-local Python exception
+    # before VecScatter could otherwise deadlock peers in an MPI call.
+    invalid = int(
+        source_indices.size != target_indices.size or
+        (source_indices.size > 0 and
+         (np.min(source_indices) < 0
+          or np.max(source_indices) >= eigenvector.getSize())))
+    if matrix.getComm().tompi4py().allreduce(invalid, op=MPI.MAX):
         result.destroy()
         raise UnsupportedDistributedRankReduction(
-            "Direct EPS MatNest block index/local native layout mismatch")
-    if source_indices.size and (
-            np.min(source_indices) < 0
-            or np.max(source_indices) >= eigenvector.getSize()):
-        result.destroy()
-        raise UnsupportedDistributedRankReduction(
-            "Invalid direct EPS MatNest block indices")
+            "Direct EPS MatNest block IS or native layout invalid on an MPI rank")
 
     comm = matrix.getComm()
     source = PETSc.IS().createGeneral(source_indices, comm=comm)
