@@ -218,7 +218,10 @@ def main():
         np.savez_compressed(root/"native_states_rank0.npz", time=t, z=states)
         (root/"mpi_parity_report.json").write_text(
             json.dumps({
-                "status":"PASS_SOLVER_AND_FE_PARITY",
+                "status":(
+                    "PASS_SOLVER_AND_MPI_FE_REFERENCE_PARITY"
+                    if args.reference_state_file is not None
+                    else "PASS_SOLVER_AND_MPI_FE_CONSISTENCY"),
                 "mpi_ranks":size,
                 "reference_state_file":(
                     str(args.reference_state_file)
