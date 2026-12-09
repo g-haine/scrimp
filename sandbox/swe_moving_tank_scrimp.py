@@ -2062,36 +2062,36 @@ def run_unified(args):
             'source':source_identity(), 'scientific_limitations':scientific_limitations(args),
             'figures':[],'gifs':[],'warnings':[]}
     try:
-        if args.compare_pfem:
-            print('=== INDEPENDENT NATIVE DIRECT vs PFEM RUNS ===',flush=True)
+        if args.compare_viscosity_forms:
+            print('=== INDEPENDENT NATIVE VISCOSITY REPRESENTATIONS: DIRECT / RESISTIVE PORT ===',flush=True)
             if args.scheme=='theta_midpoint':
-                raise ValueError('Nonendpoint midpoint disallowed for PFEM qualification: saved DAE endpoints can be invalid')
+                raise ValueError('Nonendpoint midpoint disallowed for resistive-port comparison: saved DAE endpoints can be invalid')
             print('[1/2] Native direct viscosity',flush=True)
             direct=run_native_case(cfg=cfg,args=args,folder=output/'direct',viscosity_form='direct')
             print('[2/2] Native explicit resistive port f_r/e_r',flush=True)
-            pfem=run_native_case(cfg=cfg,args=args,folder=output/'pfem',viscosity_form='pfem')
-            if not np.allclose(direct['times'],pfem['times'],rtol=0,atol=1e-12):
+            resistive=run_native_case(cfg=cfg,args=args,folder=output/'resistive_port',viscosity_form='resistive_port')
+            if not np.allclose(direct['times'],resistive['times'],rtol=0,atol=1e-12):
                 raise RuntimeError('Native accepted times differ')
             # Reuse v0.1 and v0.2 parity gates without the AST clone.
             fields=compare_native_fe_fields(direct['system'],direct['times'],direct['states'],
-                                            pfem['system'],pfem['times'],pfem['states'],
+                                            resistive['system'],resistive['times'],resistive['states'],
                                             rtol=args.rtol)
-            b=observables(None,direct['system'],direct['times'],direct['states'],nu=cfg.nu,is_pfem=False)
-            v=observables(None,pfem['system'],pfem['times'],pfem['states'],nu=cfg.nu,is_pfem=True)
+            b=observables(None,direct['system'],direct['times'],direct['states'],nu=cfg.nu,is_port=False)
+            v=observables(None,resistive['system'],resistive['times'],resistive['states'],nu=cfg.nu,is_port=True)
             scalar=compare_observables(b,v,rtol=args.rtol)
-            dr=direct['rows']; pr=pfem['rows']
+            dr=direct['rows']; pr=resistive['rows']
             fail=evaluate_gate(dr,pr,fields,scalar,rtol=args.rtol)
             result['direct']={'initializer':direct['initializer'],'wall_summary':summarise_series(dr),
                               'bdf_startup':direct['bdf_startup']}
-            result['pfem']={'initializer':pfem['initializer'],'wall_summary':summarise_series(pr),
-                            'bdf_startup':pfem['bdf_startup']}
+            result['resistive_port']={'initializer':resistive['initializer'],'wall_summary':summarise_series(pr),
+                            'bdf_startup':resistive['bdf_startup']}
             result['field_parity']=fields;result['scalar_parity']=scalar
             result['energy_max_abs_parity_J']=float(max(abs(a['H_native_J']-b['H_native_J']) for a,b in zip(dr,pr)))
             result['wall_sum_max_abs_parity_N']=float(max(abs(a['Y_weak_sum_N']-b['Y_weak_sum_N']) for a,b in zip(dr,pr)))
             # Report diagnostics independently of the PASS parity gate:
             # an unknown/nonzero candidate power residual is SCIENTIFIC
             # evidence, not an excuse to claim PETSc stage-power closure.
-            for label,history_rows in (('direct',dr),('pfem',pr)):
+            for label,history_rows in (('direct',dr),('resistive_port',pr)):
                 diagnostic=summarise_series(history_rows)
                 if 'max_abs_BDF_candidate_power_residual_W' in diagnostic:
                     print(f"BDF CANDIDATE POWER ({label}): "
@@ -2103,10 +2103,10 @@ def run_unified(args):
                           f"phi=1 after startup={diagnostic['max_abs_constant_weak_residual_after_start_N']:.6g} N; "
                           f"phi=xi after startup={diagnostic['max_abs_linear_weak_residual_after_start_Nm']:.6g} N m; "
                           "NOT internal PETSc TS rates; NOT local wall stresses",flush=True)
-            if not all(x.get('status')=='PASS' for x in (direct['initializer'],pfem['initializer'])) and not args.pseudo_init:
+            if not all(x.get('status')=='PASS' for x in (direct['initializer'],resistive['initializer'])) and not args.pseudo_init:
                 fail.append('Initialization did not pass')
             result['problems']=fail
-            result['status']='PASS_PFEM_DIRECT_PARITY_AND_WALL_DIAGNOSTICS' if not fail else 'FAIL_NUMERICAL_GATES'
+            result['status']=VISCOUS_PARITY_PASS if not fail else 'FAIL_NUMERICAL_GATES'
         else:
             print(f'=== SINGLE NATIVE {args.viscosity_form.upper()} RUN ===',flush=True)
             solo=run_native_case(cfg=cfg,args=args,folder=output/'native',viscosity_form=args.viscosity_form)
@@ -2178,13 +2178,13 @@ def temporal_study_child_command(args, destination: Path, dt:float) -> list[str]
     """Replay physical and FE settings exactly, while forcing only BDF/dt.
 
     All user-defined physical overrides are explicit. Child calls use the
-    --compare-pfem and --wall-audit qualified paths, and skip optional GIFs:
+    --compare-viscosity-forms and --wall-audit qualified paths; skip optional GIFs:
     GIF generation would otherwise multiply time/refinement-study runtime.
     Every child still writes its original PNGs, CSVs, JSON and index.html.
     """
     import sys
     command=[sys.executable,str(Path(__file__).resolve()),
-        '--compare-pfem','--wall-audit','--scheme','bdf',
+        '--compare-viscosity-forms','--wall-audit','--scheme','bdf',
         '--output-dir',str(destination),
         '--physics-preset',args.physics_preset,
         '--mesh-size',repr(args.mesh_size),
@@ -2217,13 +2217,14 @@ def temporal_study_metrics(report: dict, level: str, dt: float,
     after-startup BDF power candidate, mass drift, and wall constraints.
     Do not silently fill missing scientific data with zero or NaN.
     """
-    if report.get('status')!='PASS_PFEM_DIRECT_PARITY_AND_WALL_DIAGNOSTICS':
+    if report.get('status') not in (VISCOUS_PARITY_PASS, LEGACY_VISCOUS_PARITY_PASS):
         raise ValueError(f'Temporal level {level} is not qualified: {report.get("status")}')
     if report.get('problems'):
         raise ValueError(f'Temporal level {level} reports problems: {report["problems"]}')
     rows=[]
-    for kind in ('direct','pfem'):
-        info=report[kind]
+    for kind in ('direct','resistive_port'):
+        info=(report.get(kind) if kind != 'resistive_port'
+              else report.get('resistive_port',report.get('pfem')))
         if info['initializer'].get('status')!='PASS':
             raise ValueError(f'No algebraic initializer PASS in {kind} {level}')
         values=info['wall_summary']
@@ -2268,8 +2269,8 @@ def temporal_study_metrics(report: dict, level: str, dt: float,
 def temporal_study_orders(rows:list[dict]) -> list[dict]:
     """Pairwise slopes of |ledger|, labeled OBSERVED and not exact orders."""
     results=[]
-    for form in ('direct','pfem'):
-        r=sorted([row for row in rows if row['formulation']==form],
+    for form in ('direct','resistive_port'):
+        r=sorted([row for row in rows if canonical_viscosity_form(row['formulation'])==form],
                  key=lambda x:x['dt_s'],reverse=True)
         if len(r)!=3:
             raise ValueError('Expected exactly three temporal levels for each formulation')
@@ -2329,7 +2330,7 @@ def run_temporal_study(args)->int:
             details.append({'level':level,'dt_s':dt,'number_of_steps':nsteps,
                             'report':str(source.relative_to(base)),
                             'source_sha256':report.get('source',{}).get('sha256','unknown')})
-            print(f'  Native level PASS: direct/PFEM, {nsteps} BDF steps',flush=True)
+            print(f'  Native level PASS: direct/resistive_port, {nsteps} BDF steps',flush=True)
         orders=temporal_study_orders(all_rows)
         save_time_study_data(base,all_rows,orders,details)
         for row in all_rows:
@@ -2413,9 +2414,12 @@ def main(argv: list[str]|None=None) -> int:
                     default=Path('sandbox/outputs/swe_moving_tank/unified_pfem_pilot'))
     ap.add_argument('--physics-preset',choices=('research','aircraft'),default='research',
                     help='Aircraft preset is a CONFERENCE PROPOSAL, not validated physical aircraft')
-    ap.add_argument('--viscosity-form',choices=('direct','pfem'),default='direct',
-                    help='Direct is the historic model; PFEM is an explicit algebraic (f_r,e_r) port')
-    ap.add_argument('--compare-pfem',action='store_true',help='Run independent direct and PFEM models with native parity gates')
+    ap.add_argument('--viscosity-form',choices=('direct','resistive_port','pfem'),
+                    default='direct',
+                    help='Representation inside mixed PFEM: direct weak viscosity or explicit resistive port. The old value pfem is a deprecated input alias.')
+    ap.add_argument('--compare-viscosity-forms','--compare-pfem',
+                    dest='compare_viscosity_forms',action='store_true',
+                    help='Compare direct weak viscosity and explicit resistive port; --compare-pfem is deprecated')
     ap.add_argument('--time-study',action='store_true',
                     help='Run 3 native BDF comparisons (dt, dt/2, dt/4), save numerical data only')
     ap.add_argument('--analyze-time-study',action='store_true',
@@ -2451,16 +2455,21 @@ def main(argv: list[str]|None=None) -> int:
     ap.add_argument('--force',type=float,default=None,dest='force_amplitude')
     ap.add_argument('--torque',type=float,default=None,dest='torque_amplitude')
     args=ap.parse_args(argv)
+    if args.viscosity_form == 'pfem':
+        print('DEPRECATED: --viscosity-form pfem means resistive_port; '
+              'PFEM denotes the mixed pH discretization used by BOTH forms.',
+              flush=True)
+    args.viscosity_form=canonical_viscosity_form(args.viscosity_form)
     if args.self_test:
         from swe_moving_tank_tests import unified_self_test
         unified_self_test();return 0
     if args.analyze_mechanical_exchange:
-        if args.analyze_time_study or args.time_study or args.compare_pfem:
+        if args.analyze_time_study or args.time_study or args.compare_viscosity_forms:
             ap.error('--analyze-mechanical-exchange only reads existing native study data')
         from swe_moving_tank_media import analyze_existing_mechanical_exchange
         return analyze_existing_mechanical_exchange(args.output_dir)
     if args.analyze_time_study:
-        if args.time_study or args.compare_pfem:
+        if args.time_study or args.compare_viscosity_forms:
             ap.error('--analyze-time-study only post-processes existing output; do not combine with solver flags')
         from swe_moving_tank_media import analyze_existing_time_study
         return analyze_existing_time_study(args.output_dir)
@@ -2472,8 +2481,8 @@ def main(argv: list[str]|None=None) -> int:
             raise ValueError('Require mesh_size, dt and final_time positive, points>=7')
         if args.gif_frames<2 or args.gif_fps<1:
             raise ValueError('GIF frames and fps must be positive')
-        if args.compare_pfem and args.pseudo_init:
-            raise ValueError('PFEM parity qualification requires native algebraic DAE initialization, not --pseudo-init')
+        if args.compare_viscosity_forms and args.pseudo_init:
+            raise ValueError('Viscosity-form parity requires native algebraic DAE initialization, not --pseudo-init')
         if args.bdf_startup_substeps>1 and args.scheme!='bdf':
             raise ValueError('--bdf-startup-substeps>1 requires --scheme bdf')
         if args.time_study:
@@ -2481,9 +2490,9 @@ def main(argv: list[str]|None=None) -> int:
                 raise ValueError('--time-study requires native BDF and algebraic initialization')
             temporal_study_steps(args.final_time,args.dt)
             return run_temporal_study(args)
-        if args.compare_pfem and (args.degree_h!=2 or args.degree_u!=2 or args.quadrature_order!=9):
+        if args.compare_viscosity_forms and (args.degree_h!=2 or args.degree_u!=2 or args.quadrature_order!=9):
             print('WARNING: only CG2/CG2--DG1 Q9 was physically qualified previously.',flush=True)
-        if args.scheme!='bdf' and (args.wall_audit or args.compare_pfem):
+        if args.scheme!='bdf' and (args.wall_audit or args.compare_viscosity_forms):
             print('WARNING: saved-state BDF derivative reconstruction disabled outside BDF.',flush=True)
         return run_unified(args)
     except (ValueError,RuntimeError) as exc:
