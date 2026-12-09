@@ -92,6 +92,23 @@ class HermitianEPSRules(unittest.TestCase):
         self.assertIn("matrix, w, v", solver)
         self.assertIn("_projected_halves_are_significant", solver)
 
+    def test_null_polishing_is_opt_in_and_reuses_original_bordered_lu(self):
+        backend = BACKEND.read_text(encoding="utf-8")
+        border = (ROOT / "scrimp/utils/rank_reduced_algebraic_bordered.py"
+                  ).read_text(encoding="utf-8")
+        self.assertIn('SCRIMP_DAE_RANK_NULL_POLISH","0"', backend)
+        self.assertIn('null_polish not in ("0","1")', backend)
+        self.assertIn('if pre <= 1e-12:', backend)
+        self.assertIn('polish_bordered_null_bases(', backend)
+        self.assertIn('null_defects=_certify_null_bases(aa,w,v,1e-11)', backend)
+        self.assertIn("def assemble_bordered_operator(", border)
+        self.assertIn("def factor_bordered_operator(", border)
+        self.assertIn("def polish_bordered_null_bases(", border)
+        self.assertIn("solver.solveTranspose(rhs, sol)", border)
+        self.assertIn("def reconstruct_bordered_algebraic_rate(", border)
+        self.assertIn("matrix = assemble_bordered_operator(aa, w, v, keep)",
+                      border)
+
     def test_eps_is_opt_in_and_old_svd_remains_default(self):
         source = BACKEND.read_text(encoding="utf-8")
         self.assertIn('SCRIMP_DAE_RANK_SPECTRAL_ENGINE", "svd"', source)
