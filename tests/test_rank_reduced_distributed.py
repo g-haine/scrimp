@@ -186,6 +186,7 @@ class RankRules(unittest.TestCase):
             ENV['_small_singular_vectors'](
                 FakeSLEPc, FakeOperator(), 9, 'scrimp_dae_rank_right_', [])
         self.assertIn('available_sigmas=', str(caught.exception))
+        self.assertIn(' 2.]', str(caught.exception))
 
     def test_ambiguity_error_exposes_actual_slepc_values(self):
         with self.assertRaisesRegex(ValueError, 'singular_values='):
