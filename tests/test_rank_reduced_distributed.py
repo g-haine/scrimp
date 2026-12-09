@@ -348,12 +348,20 @@ class RankRules(unittest.TestCase):
             Vec([0,0,-.998635732,-.0522175761]),
             Vec([0,0,-.0522175761,.998635732]),
         ]
-        vectors,diag=ENV['_realify_null_basis'](raw,'left',[])
-        self.assertEqual(diag['real_nullity'],2)
-        self.assertEqual(diag['cyclic_zero_triplets_overcount'],1)
-        G=np.array([[a.dot(b) for b in vectors] for a in vectors])
-        np.testing.assert_allclose(G,np.eye(2),atol=1e-12)
-        self.assertEqual(len(vectors),2)
+        for label, candidate in (
+                ('left', raw),
+                ('right', [
+                    Vec([0,0,.357195905,-.402578582]),
+                    Vec([0,0,.724365622,-.689416017]),
+                    Vec([0,0,-.689416017,-.724365622]),
+                ])):
+            with self.subTest(side=label):
+                vectors,diag=ENV['_realify_null_basis'](candidate,label,[])
+                self.assertEqual(diag['real_nullity'],2)
+                self.assertEqual(diag['cyclic_zero_triplets_overcount'],1)
+                G=np.array([[a.dot(b) for b in vectors] for a in vectors])
+                np.testing.assert_allclose(G,np.eye(2),atol=1e-12)
+                self.assertEqual(len(vectors),2)
 
     def test_realification_uses_petsc_hermitian_dot_direction(self):
         """Vector.dot(previous) is the correct PETSc projection ordering."""
