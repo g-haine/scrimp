@@ -183,3 +183,57 @@ tail -n 100 sandbox/outputs/swe_moving_tank/issue43_slepc_native/mpi1_cyclic.log
 
 No `set -e`, `exit 1` or `pipefail` is needed for this diagnostic
 shell session; do not start MPI 2/4 until MPI 1 passes.
+
+## 9 December 2026 — second native MPI=1 zero-singular-subspace failure; basis reorthogonalization
+
+The user reran the MPI=1 native smoke after explicit CYCLIC selection
+(commit `7e412c8`). The earlier `Jaa rank ambiguous near cutoff`
+error disappeared, but the first synthetic nullity=2 case then
+failed inside `_certify_null_bases`:
+
+```text
+UnsupportedDistributedRankReduction: SLEPc null vectors not orthonormal: 0.77744
+```
+
+Here `0.77744` is the maximum observed offending absolute
+`|v_i.dot(v_j) - delta_ij|`, and the old message does not reveal
+whether the failure was a non-unit norm or off-diagonal overlap.
+The nullspace operator residual check **preceded** the Gram check
+in the original source, so at least that tested kernel direction
+had passed the unchanged operator residual threshold. This does
+not certify independence of *all* returned kernel vectors.
+
+The correction adds **two-pass modified Gram--Schmidt** to the
+separately computed left/right PETSc basis vectors, using only
+distributed `Vec.dot`, `Vec.axpy`, `Vec.norm` and `Vec.scale`.
+It rejects nonfinite/near-zero input norms and rejects a linearly
+dependent or nearly dependent direction rather than silently
+reducing the inferred nullity. The original
+`||Jaa V||`, `||Jaa^T W||`, orthonormality and reduced/full
+KKT/native nonlinear residual checks are still applied **after**
+reorthogonalization, without relaxing their tolerance.
+The per-direction original norms and independence ratios are
+recorded in the native initialization report.
+
+**Local-only tests:** 13/13 pass, including a nonnormal rank-2
+matrix whose left/right kernels differ, two independent directions
+with raw Gram overlap `0.77744`, a dependent/near-dependent
+negative control and a non-kernel direction that must still fail.
+
+**Still pending:** new native MPI=1 smoke. If SLEPc returns two
+genuinely dependent vectors for a mathematical nullity of 2,
+the stricter independence gate will refuse; do not lower the
+threshold or silently accept one vector. MPI 2/4 and the
+658-DOF physical solve must not start before MPI 1 native passes.
+
+```bash
+cd /work
+python tests/test_rank_reduced_distributed.py
+LOG=sandbox/outputs/swe_moving_tank/issue43_slepc_native/mpi1_orthonormalized.log
+mkdir -p "$(dirname "$LOG")"
+mpiexec -n 1 python -u tests/test_rank_reduced_distributed.py --native-smoke \
+    > "$LOG" 2>&1
+rc=$?
+echo "MPI 1 native exit code: $rc"
+tail -n 120 "$LOG"
+```

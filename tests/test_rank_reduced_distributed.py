@@ -24,7 +24,9 @@ for node in TREE.body:
 for node in TREE.body:
     if isinstance(node,ast.FunctionDef) and node.name in ('rank_options','index_layout',
                                                           '_check_certificate','_real_scalar',
-                                                          '_small_singular_vectors'):
+                                                          '_small_singular_vectors',
+                                                          '_orthonormalize_null_basis',
+                                                          '_certify_null_bases'):
         exec(compile(ast.Module(body=[node],type_ignores=[]),str(SOURCE),'exec'),ENV)
 
 
@@ -129,6 +131,122 @@ class RankRules(unittest.TestCase):
     def test_ambiguity_error_exposes_actual_slepc_values(self):
         with self.assertRaisesRegex(ValueError, 'singular_values='):
             ENV['_check_certificate']([2e-10, .03], 3.64, 1e-10, 8)
+
+    def test_reorthogonalize_nonorthogonal_double_zero_svd(self):
+        """A 0.77744 Gram overlap must not invalidate an independent kernel."""
+        class Vec:
+            def __init__(self, vals):
+                self.values = np.array(vals, dtype=float)
+
+            def norm(self):
+                return float(np.linalg.norm(self.values))
+
+            def dot(self, other):
+                return float(self.values @ other.values)
+
+            def axpy(self, coeff, other):
+                self.values += coeff * other.values
+
+            def scale(self, coeff):
+                self.values *= coeff
+
+            def destroy(self):
+                pass
+
+        class Matrix:
+            def __init__(self, values):
+                self.values = np.asarray(values, dtype=float)
+
+            def createVecLeft(self):
+                return Vec(np.zeros(self.values.shape[0]))
+
+            def createVecRight(self):
+                return Vec(np.zeros(self.values.shape[1]))
+
+            def mult(self, source, target):
+                target.values[:] = self.values @ source.values
+
+            def multTranspose(self, source, target):
+                target.values[:] = self.values.T @ source.values
+
+        # Non-normal, rank-2 Jaa: the left and right kernels differ.
+        J = Matrix([[1., 2., 0., 0.],
+                    [0., 0., 1., 0.],
+                    [0., 0., 0., 0.],
+                    [0., 0., 0., 0.]])
+        overlap = .77744
+        residual = np.sqrt(1 - overlap**2)
+        # Right: span{(-2,1,0,0), (0,0,0,1)}.
+        v0 = np.array([-2., 1., 0., 0.]) / np.sqrt(5.)
+        v1 = np.array([0., 0., 0., 1.])
+        # Left: span{e3,e4}; different from the right kernel.
+        w0 = np.array([0., 0., 1., 0.])
+        w1 = np.array([0., 0., 0., 1.])
+        right = [Vec(v0), Vec(overlap*v0 + residual*v1)]
+        left = [Vec(w0), Vec(.9*w0 + np.sqrt(.19)*w1)]
+        self.assertAlmostEqual(right[0].dot(right[1]), overlap)
+        # Before repair, kernel residuals are zero, but Gram fails.
+        with self.assertRaisesRegex(ValueError, 'not orthonormal'):
+            ENV['_certify_null_bases'](J, left, right, 1e-12)
+        lr = ENV['_orthonormalize_null_basis'](left, 'left')
+        rr = ENV['_orthonormalize_null_basis'](right, 'right')
+        self.assertEqual(len(lr), 2)
+        self.assertEqual(len(rr), 2)
+        self.assertGreater(rr[1]['independence_ratio'], .6)
+        self.assertLess(max(ENV['_certify_null_bases'](J, left, right, 1e-12)), 1e-12)
+        np.testing.assert_allclose([[v.dot(z) for z in right] for v in right],
+                                   np.eye(2), atol=1e-14)
+        np.testing.assert_allclose([[v.dot(z) for z in left] for v in left],
+                                   np.eye(2), atol=1e-14)
+
+    def test_reorthogonalization_refuses_dependent_or_nearly_dependent_vectors(self):
+        class Vec:
+            def __init__(self, vals):
+                self.values = np.array(vals, dtype=float)
+            def norm(self):
+                return float(np.linalg.norm(self.values))
+            def dot(self, other):
+                return float(self.values @ other.values)
+            def axpy(self, alpha, other):
+                self.values += alpha * other.values
+            def scale(self, alpha):
+                self.values *= alpha
+
+        for second in ([1., 0.], [1., 1e-12]):
+            with self.subTest(second=second):
+                basis = [Vec([1., 0.]), Vec(second)]
+                with self.assertRaisesRegex(ValueError, 'linearly dependent'):
+                    ENV['_orthonormalize_null_basis'](basis, 'right')
+
+    def test_reorthogonalization_does_not_hide_non_kernel_direction(self):
+        class Vec:
+            def __init__(self, vals):
+                self.values = np.array(vals, dtype=float)
+            def norm(self):
+                return float(np.linalg.norm(self.values))
+            def dot(self, other):
+                return float(self.values @ other.values)
+            def axpy(self, coeff, other):
+                self.values += coeff * other.values
+            def scale(self, coeff):
+                self.values *= coeff
+            def destroy(self):
+                pass
+
+        class Matrix:
+            def createVecLeft(self):
+                return Vec([0., 0.])
+            def createVecRight(self):
+                return Vec([0., 0.])
+            def mult(self, source, target):
+                target.values[:] = np.array([[1., 0.], [0., 0.]]) @ source.values
+            def multTranspose(self, source, target):
+                self.mult(source, target)
+
+        right = [Vec([1., 0.])]
+        ENV['_orthonormalize_null_basis'](right, 'right')
+        with self.assertRaisesRegex(ValueError, 'uncertified'):
+            ENV['_certify_null_bases'](Matrix(), [], right, 1e-12)
 
     def test_index_layout_does_not_assume_contiguity(self):
         d,a=ENV['index_layout'](8,np.array([1,4,6]))

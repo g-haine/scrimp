@@ -113,6 +113,42 @@ def _small_singular_vectors(slepc, op, nsv, prefix, keep):
         svd.destroy()
 
 
+def _orthonormalize_null_basis(basis, label):
+    """Orthonormalize approximate SLEPc kernel vectors using PETSc Vec ops.
+
+    Repeated zero singular values can lead CYCLIC SVD to return vectors
+    that have excellent kernel residuals but a nonorthogonal Gram matrix.
+    Two modified Gram--Schmidt passes repair a *linearly independent*
+    basis without changing its span or gathering distributed FE data.
+    Collapse/near dependence is rejected: it is NOT a valid rank proof.
+    Caller must independently check the final A*v or A^T*w residuals.
+    """
+    diagnostics = []
+    for i, vector in enumerate(basis):
+        initial = float(vector.norm())
+        if not np.isfinite(initial) or initial < 1e-12:
+            raise UnsupportedDistributedRankReduction(
+                f"{label} SLEPc null direction {i} has invalid norm: {initial:.9g}")
+        vector.scale(1. / initial)
+        for _ in range(2):
+            for previous in basis[:i]:
+                coefficient = _real_scalar(previous.dot(vector),
+                                           f"{label} Gram coefficient")
+                vector.axpy(-coefficient, previous)
+        remaining = float(vector.norm())
+        if not np.isfinite(remaining) or remaining < 1e-8:
+            raise UnsupportedDistributedRankReduction(
+                f"{label} SLEPc null directions are linearly dependent: "
+                f"direction={i}, residual_norm={remaining:.9g}; "
+                "the alleged nullity has NOT been certified")
+        vector.scale(1. / remaining)
+        diagnostics.append({
+            "original_norm": initial,
+            "independence_ratio": remaining,
+        })
+    return diagnostics
+
+
 def _certify_null_bases(jaa, w, v, atol):
     """Confirm independent left/right kernels AND orthonormality."""
     defects = []
@@ -391,6 +427,12 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
                 f"Left/right SLEPc nullities differ: {kw} != {kv}")
         v=[vv[i] for i,value in enumerate(sv) if value<threshold]
         w=[ww[i] for i,value in enumerate(st) if value<threshold]
+        # SLEPc CYCLIC can return nonorthogonal (but independent) singular
+        # directions for a multiple zero singular value. Repair the bases
+        # with distributed PETSc Gram--Schmidt; reject loss of rank and
+        # certify the true, ORIGINAL left/right kernel residuals afterward.
+        left_orthogonalization=_orthonormalize_null_basis(w, 'left')
+        right_orthogonalization=_orthonormalize_null_basis(v, 'right')
         null_defects=_certify_null_bases(aa,w,v,1e-9*max(1.,norm))
         b_alg=_native_b_alg(aa,augmented_rhs,n,len(a))
         keep.append(b_alg)
@@ -413,6 +455,8 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
             'smallest_right_singular_values':list(map(float,sv)),
             'smallest_left_singular_values':list(map(float,st)),
             'nullspace_residuals':null_defects,
+            'left_nullspace_orthogonalization':left_orthogonalization,
+            'right_nullspace_orthogonalization':right_orthogonalization,
             'reduced_residual_l2':kkt_defect,
             'algebraic_rate_residual_l2':rate_error,
             'algebraic_rhs_left_projection':projected,
