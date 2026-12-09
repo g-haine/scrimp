@@ -35,6 +35,7 @@ def main():
     diag = np.array([2., 3., 0., 0.])
     n = len(diag)
     a = PETSc.Mat().createAIJ([n, n], nnz=1, comm=PETSc.COMM_WORLD)
+    a.setUp()
     at = nest = h = None
     eps = None
     try:
