@@ -475,3 +475,66 @@ the **tank research** default, retaining opt-in and qualified
 baseline values while work proceeds. Do not change SCRIMP
 master, releases, GitHub Actions or the still-deferred generic
 #43 initializer integration.
+
+## 9 December 2026 — official joint s=4 direct/PFEM parity PASS
+
+The user ran the already-existing `sandbox/swe_moving_tank_scrimp.py
+--compare-pfem --wall-audit --scheme bdf --bdf-startup-substeps 4`
+in the real moving-tank system with `h=0.1, CG2/CG2-DG1,
+Q9, nu=0.001, base dt=0.002, T=0.04`. The rank-reduced
+EPS/MUMPS initializer was kept opt-in with shift `2e-6`,
+effective tolerance `1e-14`, and the previously validated
+null-basis polishing. Both independent physical systems
+accepted 24 genuine BDF steps with **0 rejections and 0
+nonlinear failures**; both held the exact staggered schedule
+`[0,.0005,.001,.0015,.002,.003,.004,.006,...,.04]`
+after the two documented restoration callbacks.
+```text
+UNIFIED STATUS: PASS_PFEM_DIRECT_PARITY_AND_WALL_DIAGNOSTICS
+PASS_SAVED_NATIVE_SOLUTIONS ... cases=2
+report.json problems=[]
+```
+The actual uploaded `bdf_startup_s4_direct_pfem.zip` was
+independently inspected. Each NPZ is complete and finite:
+`direct/native_states.npz z.shape=(25,178)`,
+`pfem/native_states.npz z.shape=(25,258)`. The 25 saved
+time grids are exactly equal; maximum consecutive step
+ratio is 2. Original initial algebraic accuracy remains
+`2.699170137925e-13` (direct) and
+`2.569048192598e-13` (PFEM) against unchanged
+`1e-11` target. Native in-memory cross-form GetFEM
+coefficient parity and scalar/energy/wall checks PASS:
+- FE alpha_h max absolute difference: `2.6645352591e-15`.
+- FE alpha_u max absolute difference: `4.3662851112e-12`.
+- Tank translation D: `5.0076587842e-18 m`.
+- Tank theta: `8.6736173799e-19 rad`.
+- Tank omega: `2.7755575616e-17 rad/s`.
+- Total integrated native FE energy max difference:
+  `1.4551915228e-11 J`.
+- Weak wall-multiplier sum max difference:
+  `2.2518487075e-11 N`.
+- Integrated total-energy ledger defect at T=.04:
+  `-9.299946416494202e-05 J` direct and
+  `-9.299946780291866e-05 J` PFEM;
+  their difference is about `3.64e-12 J`.
+
+The *actual observed* accepted-state trapezoidal energy
+ledger final defect for s=4 is 91.3% below the unrefined
+BDF baseline `-1.0688466554e-3 J` and 71.7% below the
+2-substep startup `-3.28674098597e-4 J`.
+This establishes a clear *measured* startup-schedule
+improvement for this physical and temporal configuration,
+**not an exact internal-stage Hamiltonian identity**, nor
+an independent demonstration of second-order convergence
+of the full nonlinear DAE.
+
+**Research decision:** treat `--bdf-startup-substeps 4`
+as the **qualified tank research reference** for further
+physics (energy-stage instrumentation, physically complete
+wall force/torque). Keep CLI default=1 and retain all three
+baseline s=1/2/4 archives for exact reproducibility; do not
+silently change global SCRIMP BDF behavior. The user
+explicitly postponed the generic rank initializer
+final qualification and master/release integration: no
+GitHub Actions, merges into master or production default
+changes are in scope.
