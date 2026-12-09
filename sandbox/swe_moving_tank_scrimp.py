@@ -2411,7 +2411,7 @@ def main(argv: list[str]|None=None) -> int:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     ap.add_argument('--self-test',action='store_true',help='Compatibility alias for separate swe_moving_tank_tests.py')
     ap.add_argument('--output-dir',type=Path,
-                    default=Path('sandbox/outputs/swe_moving_tank/unified_pfem_pilot'))
+                    default=Path('sandbox/outputs/swe_moving_tank/viscous_forms_pilot'))
     ap.add_argument('--physics-preset',choices=('research','aircraft'),default='research',
                     help='Aircraft preset is a CONFERENCE PROPOSAL, not validated physical aircraft')
     ap.add_argument('--viscosity-form',choices=('direct','resistive_port','pfem'),
@@ -2455,6 +2455,13 @@ def main(argv: list[str]|None=None) -> int:
     ap.add_argument('--force',type=float,default=None,dest='force_amplitude')
     ap.add_argument('--torque',type=float,default=None,dest='torque_amplitude')
     args=ap.parse_args(argv)
+    # Backward-compatibility warning is research-only; argparse still
+    # accepts the old flag so all previously documented runs replay.
+    import sys
+    passed_args=list(argv) if argv is not None else sys.argv[1:]
+    if '--compare-pfem' in passed_args:
+        print('DEPRECATED: --compare-pfem compares TWO viscous realizations '
+              'inside PFEM; use --compare-viscosity-forms.',flush=True)
     if args.viscosity_form == 'pfem':
         print('DEPRECATED: --viscosity-form pfem means resistive_port; '
               'PFEM denotes the mixed pH discretization used by BOTH forms.',
