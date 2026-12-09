@@ -1,7 +1,7 @@
 # Issue #43 — experimental distributed PETSc/SLEPc rank-reduced initializer
 
 **Branch**: `research/sloshing-tank` only. **Release/master**: untouched.
-**Status**: implementation and source-only checks; **native MPI 1/2/4 pending**.
+**Status (9 Dec 2026)**: native synthetic PETSc/SLEPc/MUMPS MPI 1/2/4 PASS; **658-DOF physical tank MPI qualification pending**.
 The independently qualified serial reference remains available via
 `SCRIMP_DAE_RANK_REDUCED_REFERENCE=1`; the old sparse KKT is still the default.
 
@@ -33,7 +33,9 @@ rows/columns through the pre-existing gate.
    transpose. Collect at most `k_max+1` **smallest** singular
    directions, with `k_max=8` by default, requiring a resolved first
    nonzero singular value and a gap around a relative cutoff
-   `1e-10 * ||Jaa||_F`. The two independent nullities must agree.
+   `1e-10 * ||Jaa||_F`. Raw CYCLIC zero-mode counts may differ;
+   compare the dimensions of independently realified, operator-certified
+   left/right nullspaces, not the raw counts.
    Verify `||Jaa V||`, `||Jaa^T W||`, and basis orthogonality using
    native PETSc matrix-vector products. **No dense global SVD**.
 3. Build sparse native PETSc AIJ of dimension `nd+k` with
@@ -122,11 +124,11 @@ compare gauge-invariant physical rates and residuals as primary
 criteria. Also qualify inconsistent data, rollback, and unrelated
 non-tank DAE models before changing defaults.
 
-**Done locally so far**: Python compile and 8 source-only numerical
-rank/index/cutoff tests PASS; compile of the original sparse source
-can be rerun in Docker. **NOT DONE**: SLEPc/MUMPS native execution,
-MPI rank independence, physical BDF trajectory, profiling or
-comparison with original v0.6.1. All these claims remain pending.
+**Done locally (9 Dec 2026)**: 18/18 unit tests PASS, native synthetic SLEPc/MUMPS
+nullity 0/1/2 tests PASS at MPI 1, 2 and 4 (all original KKT residuals
+below 2.5e-15). **NOT DONE**: native distributed 658-DOF physical BDF,
+physical MPI parity, negative physical/rollback gates, profiling, larger-mesh
+qualification or proof that extracted nullspaces are complete in general.
 
 The BDF startup step quality and the spin-from-rest / hold / relax
 energy scenario are separate next phases after #43 is qualified.
@@ -375,3 +377,35 @@ tail -n 120 "$LOG"
 
 No MPI 2/4 or real tank test until MPI=1 passes.
 No `master` merge, no Actions, no physical solver changes.
+
+## 9 December 2026 — native synthetic MPI 1/2/4 qualified
+
+Following the complex-PETSc CYCLIC zero-mode and Gram-rank diagnostics,
+the right/left **raw** zero-triplet counts were found to vary across MPI
+partitions (including right=3, left=2 on MPI=4 for a true nullity-2 toy
+operator). The first raw-count comparison incorrectly rejected before
+independent real-basis construction. The correct gate now compares the
+dimensions of real independent left/right kernels, then checks the
+original PETSc nullspace operators, orthogonality and KKT residuals.
+
+Final local regression (on the research branch):
+- 18/18 source-only tests PASS, including asymmetric raw CYCLIC counts;
+- MPI=1 native nullities 2/0/1 PASS, original KKT residuals
+  2.458594029e-15 / 3.775166432e-16 / 3.764949454e-16;
+- MPI=2 PASS, respective residuals
+  7.545753286e-16 / 3.775166432e-16 / 2.355138688e-16;
+- MPI=4 PASS, respective residuals
+  1.744840279e-15 / 3.775166432e-16 / 2.603703786e-16.
+
+**Next, first real-physics gate only**: run the existing 658-DOF
+inviscid four-step BDF command shown in this document with
+`SCRIMP_DAE_RANK_REDUCED_DISTRIBUTED=1` under MPI=1, saving its complete
+report and stdout. Check `rank_reduced_distributed` is actually selected,
+Jaa real nullity=2, reduced KKT size=328, original nonlinear IFunction and
+differentiated constraints, exact prescribed differential initialization,
+and four accepted states transitions without nonlinear/linear failures.
+Compare to the separately qualified serial reference. Do not start
+MPI=2/4 physical experiments if this first gate fails. Do not interpret
+the synthetic qualification as general nullspace completeness or full #43
+acceptance. Keep the experimental backend off by default; no master merge,
+release or automatic GitHub CI.
