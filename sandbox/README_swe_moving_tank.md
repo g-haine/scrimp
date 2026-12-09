@@ -113,15 +113,51 @@ with differences only in two runtime logs and source/path metadata.
 **Offline checks PASS:** Python compilation for all three files,
 the complete original analytical self-test suite, independent saved-output
 validation of legacy P1-D3 numerical arrays, byte-identical CSV/JSON/NPZ
-exports upon replay, all 14 old PNGs rerendered with *pixel-identical*
-results, historical HTML byte equality, 3 GIFs produced without native
-modules, and three-level temporal/mechanical post-analysis from existing
+exports upon replay, 13/14 old PNGs exactly reproduced from the native Docker archive; the
+14th (weak moments) now has a regression-tested CSV startup filter,
+historical HTML bytes when reusing the original media selection,
+3 GIFs produced without native modules, and three-level temporal/mechanical
+post-analysis from existing
 `time_study_v052.zip`. PNG byte strings depend on the Matplotlib version
 (v3.10.8 in the local test versus v3.11.2 in the Docker reference).
 
-**Fresh native GetFEM/PETSc qualification of the three-file version is
-PENDING.** In particular, `native_states.npz` is new. Do not equate
-offline replay with a new native solve.
+**Fresh native GetFEM/PETSc qualification of the three-file simulation: PASS**
+on the fixed 20-step BDF case. The user-supplied `three_files_reference.zip`
+contains the direct and explicit PFEM solutions (21 accepted-state nodes).
+Their numerical `fields.npz`, `timeseries.csv`, `metrics.json`,
+`wall_energy_native.csv` and `wall_energy_summary.json` are
+**byte-for-byte identical** to P1-D3 for both formulations.
+Each new `native_states.npz` matches the sample times exactly
+and stores a finite coefficient matrix of shape (21,178) for direct
+and (21,258) for PFEM. `swe_moving_tank_tests.py --check-output`
+reports PASS_SAVED_NATIVE_SOLUTIONS.
+
+The archive has 40 actual files versus 34 in P1-D3: 27 common files
+match byte-for-byte, 6 are intentionally new (two native state archives,
+three GIFs and `media_manifest.json`). Of the 7 modified common
+files, solver logs, text summaries, HTML and `report.json` reflect
+the new execution/export workflow. The weak-momentum figure
+`11_weak_momentum_constant_and_linear.png` uncovered a **plot-only
+CSV startup filtering bug**: an empty saved-node BDF residual at t=0
+was kept as `None` with its column still present. That filter has
+now been corrected in the media script, with a regression fixture.
+The corrected plot agrees *byte-for-byte* with the old in-memory
+row format when both are rendered with the same local Matplotlib.
+**Re-rendering the corrected figure in the user's Docker remains to
+be checked**; it does not require rerunning the solver.
+
+`report.json` intentionally records solver-only outputs, so its
+`figures` and `gifs` lists remain empty. All subsequent generated
+figures/GIFs and their provenance are listed in
+`media_manifest.json`, without rewriting the numerical report.
+
+Current source hashes after the plot-only correction:
+- Simulation (UNCHANGED):
+  `39408db3744aac2ee0891d0cee5892296ada8605ca09a7c72d86e2fa8e54a9d1`.
+- Tests:
+  `4b74aa7002897e31a00013afa6216c1f5dd6498f3618c5d6c630b8b58f6d9182`.
+- Media:
+  `e4c0b22f5f58f0e5cef1b34e6834e143cc8f30b0582b860d3573e35446bdae87`.
 
 ### Interpretation limits
 

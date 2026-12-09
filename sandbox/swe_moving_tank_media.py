@@ -180,6 +180,16 @@ def visualize_wall_and_power(rows: list[dict], folder: Path, label: str) -> list
     return names
 
 
+def available_weak_momentum_rows(rows: list[dict]) -> list[dict]:
+    """Skip startup states with no saved-node BDF weak-moment diagnostic.
+
+    In-memory solver rows omit unavailable keys; on CSV roundtrip, the
+    same keys are present with an empty value decoded as None.
+    """
+    return [row for row in rows
+            if row.get('q_linear_BDF_weak_residual_Nm') is not None]
+
+
 def visualize_weak_momentum_tests(rows: list[dict], folder: Path, label: str) -> str | None:
     """Plot the two signed native weak-moment checks, not local wall loads.
 
@@ -192,7 +202,7 @@ def visualize_weak_momentum_tests(rows: list[dict], folder: Path, label: str) ->
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    tested=[r for r in rows if 'q_linear_BDF_weak_residual_Nm' in r]
+    tested=available_weak_momentum_rows(rows)
     if not tested:
         return None
     t=np.asarray([r['t'] for r in tested])

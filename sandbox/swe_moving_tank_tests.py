@@ -316,6 +316,16 @@ def unified_self_test():
         assert hashlib.sha256(html_bytes).hexdigest() == (
             '8692b636da6b503834882fe277a2903f068ee8e3bb8eb3b10da664c7d496f532'
         ), 'HTML layout, markup or escaping changed'
+    # Media regression: CSV has the startup weak-moment field as an
+    # empty value (None), whereas live solver dictionaries omit the key.
+    # Neither representation must plot t=0 as the first BDF diagnostic.
+    weak_rows=[{'t':0.0,'q_linear_BDF_weak_residual_Nm':None},
+               {'t':0.002,'q_linear_BDF_weak_residual_Nm':1e-10},
+               {'t':0.004,'q_linear_BDF_weak_residual_Nm':-2e-12}]
+    assert [r['t'] for r in available_weak_momentum_rows(weak_rows)]==[0.002,0.004]
+    old_style=[{'t':0.0}]+weak_rows[1:]
+    assert [r['t'] for r in available_weak_momentum_rows(old_style)]==[0.002,0.004]
+    print('[OK] Weak diagnostic figures exclude unavailable startup BDF rows after CSV reload')
     print('[OK] Existing-output sampled field comparison uses exactly shared time nodes')
     print('[OK] 3-level BDF study planning and observed-halving calculation')
     print('PASS_UNIFIED_OFFLINE_SELF_TESTS (NOT native GetFEM/PETSc)')
