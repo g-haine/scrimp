@@ -2188,8 +2188,14 @@ def temporal_study_metrics(report: dict, level: str, dt: float,
         if info['initializer'].get('status')!='PASS':
             raise ValueError(f'No algebraic initializer PASS in {kind} {level}')
         values=info['wall_summary']
-        if values.get('states')!=number_of_steps+1:
-            raise ValueError(f'Saved-state count inconsistent with dt in {kind} {level}')
+        # The opt-in first interval has s accepted steps instead of 1:
+        # nsteps+1 baseline states become nsteps+s accepted states.
+        # All are genuine PETSc endpoints, not interpolated snapshots.
+        startup_count=int(report.get('configuration',{}).get('bdf_startup_substeps',1))
+        if startup_count not in (1,2,4):
+            raise ValueError('Unrecognized BDF startup configuration in native report')
+        if values.get('states')!=number_of_steps+startup_count:
+            raise ValueError(f'Saved-state count inconsistent with dt/startup in {kind} {level}')
         if not np.isclose(values.get('t_final'),number_of_steps*dt,rtol=0,atol=1e-10):
             raise ValueError(f'Saved final time inconsistent with dt in {kind} {level}')
         important=(
