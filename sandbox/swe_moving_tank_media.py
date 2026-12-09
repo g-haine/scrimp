@@ -1196,6 +1196,82 @@ def render_spinup_form_comparison(direct: dict, resistive: dict,
     return name
 
 
+def render_spinup_startup_comparison(reference_dir: Path,
+                                     new_dir: Path) -> str:
+    """Compare two ALREADY-SOLVED startup schedules, no PETSc rerun.
+
+    Plot their individual saved times, NEVER interpolate mismatched grids.
+    Demand identical physics and final time; comparison is of a finite-step
+    energy ledger, NOT of error relative to an exact PDE solution.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    def load_case(root):
+        root=Path(root).resolve()
+        report=json.loads((root/"report.json").read_text(encoding="utf-8"))
+        if not report.get("status","").startswith("PASS_"):
+            raise ValueError(f"Unqualified spin-up archive: {root}")
+        viscous=resistive_port_output_folder(root)
+        sub=viscous if (viscous/"fields.npz").is_file() else root/"native"
+        cfg=Physics(**json.loads((sub/"parameters.json").read_text(encoding="utf-8")))
+        if cfg.spinup_target_spin is None:
+            raise ValueError("Both startup runs must be flat-rest torque-controlled spin-up")
+        with np.load(sub/"fields.npz",allow_pickle=False) as archive:
+            data={k:np.asarray(archive[k]).copy() for k in archive.files}
+        startup=int(report.get("configuration",{}).get("bdf_startup_substeps",1))
+        if startup not in (1,2,4):
+            raise ValueError("Unsupported recorded BDF startup type")
+        return cfg,data,startup,sub
+
+    baseline,old,s0,old_sub=load_case(reference_dir)
+    updated,new,s1,new_sub=load_case(new_dir)
+    if (asdict(baseline)!=asdict(updated)
+            or np.asarray(old["xi"]).shape!=np.asarray(new["xi"]).shape
+            or not np.array_equal(old["xi"],new["xi"])
+            or not np.isclose(old["time"][-1],new["time"][-1],
+                              rtol=0,atol=1e-12)):
+        raise ValueError("Startup comparison requires identical physics, spatial sampling and final time")
+    if s0==s1:
+        raise ValueError("Startup comparison requires DIFFERENT actual BDF schedules")
+    fig,ax=plt.subplots(2,2,figsize=(14,9),constrained_layout=True)
+    for saved,label in ((old,f"BDF2 démarrage {s0}"),
+                        (new,f"BDF2 démarrage {s1}")):
+        t=np.asarray(saved["time"])
+        e=1e3*np.asarray(saved["energy_ledger"])
+        ax[0,0].plot(t,e,label=label)
+        ax[0,1].plot(t,e,label=label)
+        ax[1,0].plot(t,1e3*np.asarray(
+            saved["spinup_profile_rms_current_parabola_m"]),label=label)
+        ax[1,1].plot(t,saved["omega"],label=label)
+    ax[0,0].set(title="Défaut énergétique cumulé (états acceptés)",
+                ylabel="Bilan trapézoïdal [mJ]")
+    ax[0,1].set(title="Zoom sur le démarrage",
+                ylabel="Défaut énergétique [mJ]",
+                xlim=(0,min(float(old["time"][-1]),
+                            10*float(np.median(np.diff(old["time"]))))))
+    ax[1,0].set(title="Écart à la parabole de ω(t)",
+                xlabel="Temps [s]",ylabel="RMS [mm]")
+    ax[1,1].set(title="Vitesse angulaire réellement obtenue",
+                xlabel="Temps [s]",ylabel="ω [rad/s]")
+    for axes in ax.ravel():
+        axes.grid(alpha=.3);axes.legend(fontsize=8)
+    fig.suptitle("Comparaison de démarrages BDF2 sur le MÊME essai physique",
+                 fontsize=14)
+    name="16_spinup_bdf2_startup_comparison.png"
+    fig.savefig(Path(new_dir)/name,dpi=180);plt.close(fig)
+    old_def=float(np.asarray(old["energy_ledger"])[-1])
+    new_def=float(np.asarray(new["energy_ledger"])[-1])
+    print("SPINUP STARTUP COMPARISON",
+          f"reference={s0} new={s1}",
+          f"ledger_ref_J={old_def:.12g}",
+          f"ledger_new_J={new_def:.12g}",
+          f"absolute_reduction_percent={100*(1-abs(new_def)/abs(old_def)):.6g}"
+          if old_def!=0 else "absolute_reduction_undefined",flush=True)
+    return name
+
+
 def render_saved_results(directory: Path, *, no_gifs: bool=False,
                          gif_frames: int=48, gif_fps: int=8) -> dict:
     """Render media from numerical archives; never alter solver data/report.
@@ -1269,6 +1345,8 @@ def main(argv=None):
     ap.add_argument('--no-gifs',action='store_true')
     ap.add_argument('--gif-frames',type=int,default=48)
     ap.add_argument('--gif-fps',type=int,default=8)
+    ap.add_argument('--compare-startup-reference',type=Path,
+                    help='Previously qualified BDF2 spin-up output root for comparison, without another native solve')
     ap.add_argument('--analyze-time-study',action='store_true',
                     help='Additional time-study field-error plots and CSV from stored trajectories')
     ap.add_argument('--analyze-mechanical-exchange',action='store_true',
@@ -1283,6 +1361,28 @@ def main(argv=None):
             return analyze_existing_mechanical_exchange(args.output_dir)
         result=render_saved_results(args.output_dir,no_gifs=args.no_gifs,
                                     gif_frames=args.gif_frames,gif_fps=args.gif_fps)
+        if args.compare_startup_reference is not None:
+            figure=render_spinup_startup_comparison(
+                args.compare_startup_reference,args.output_dir)
+            # Update ONLY the media manifest/HTML, never original solver outputs.
+            manifest_path=Path(args.output_dir)/'media_manifest.json'
+            manifest=json.loads(manifest_path.read_text(encoding='utf-8'))
+            if figure not in manifest["figures"]:
+                manifest["figures"].append(figure)
+            manifest_path.write_text(json.dumps(manifest,indent=2)+'\n',
+                                     encoding='utf-8')
+            page=Path(args.output_dir)/'index.html'
+            body=page.read_text(encoding='utf-8')
+            marker='<!-- SPINUP_BDF2_COMPARISON -->'
+            if marker not in body:
+                body=body.replace('</body>',
+                    marker+'<section><h2>Démarrage BDF2 : comparaison</h2>'
+                    +f'<img src="{figure}" alt="Comparaison des deux calendriers BDF2">'
+                    +'<p>Défaut énergétique aux états acceptés (trapèzes) ; '
+                    +'aucune solution exacte ni dérivée interne PETSc présumée.</p>'
+                    +'</section></body>',1)
+                page.write_text(body,encoding='utf-8')
+            result["figures"]=manifest["figures"]
         print('MEDIA STATUS:',result['status'] if 'status' in result else result['type'],flush=True)
         return 0 if not result.get('warnings') else 2
     except (ValueError,FileNotFoundError,KeyError) as exc:
