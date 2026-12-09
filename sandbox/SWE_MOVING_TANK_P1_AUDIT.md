@@ -101,3 +101,14 @@ The 170-line module docstring still says the new weak tests require native valid
 **Behavioral scope:** command-line options/defaults, existing report/output schemas and the numerical code are unchanged. `--help` necessarily displays the revised shorter module description; no flags or defaults were changed. Do not equate this local regression with a new native qualification.
 
 **Status:** audit and first presentation-only refactoring completed; numerical source code unchanged, native requalification of the new source still pending.
+
+## P1-B completed — budget, serialization, plots and summary (9 December 2026)
+
+- **Scope:** only `export_report()` has changed among the 59 pre-existing top-level function/class ASTs; it now orchestrates `compute_report_budget()`, `write_report_data()`, `plot_report_figures()`, and `write_report_summary()`. The `ReportBudget` frozen dataclass groups accepted-state arrays, their scaling factors and the diagnostic dictionary.
+- **No numerical change:** Hamiltonian/power/mass formulas are textually unchanged; execution order and `export_report` signature are preserved. No SCRIMP/GetFEM model assembly, solver, time-matching, wall or resistive-port code is touched. Existing error propagation remains unchanged; individual plot-failure isolation is explicitly *not* bundled into this refactor.
+- **Solver-free regression:** `py_compile` and `--self-test` PASS. Both native `direct/` and `pfem/` saved datasets from `weak_moments_v055.zip` are replayed through P1-A and P1-B exporters: `parameters.json`, `run_configuration.json`, `metrics.json`, `fields.npz`, `timeseries.csv`, `summary.txt` and all three PNGs are **byte-for-byte identical** in both formulations. The archived comparison HTML also matches byte-for-byte.
+- **Optional output branches:** the optional `weak_eh_audit.csv` path and `equilibrium=True` centrifugal reference curve were independently exercised for both formulations; all ten files per formulation are byte-identical. `--help` matches P1-A after normalizing the script filename.
+- **New source SHA-256:** `e3a73b98fad2d15a9f0f184de041646bf71994dacfd97df877fb46907813a796`; Git blob `a6ed2d53c89fa0c8a1a9ca2a559840750ceeca4d`. The P1-A and original native SHA values remain historical provenance, not current hashes.
+- **Native GetFEM/PETSc gate:** NOT YET RUN on P1-B. Before proceeding to stateful `native_energy_and_walls()` (P1-C), run the short 20-step BDF direct/PFEM comparison from this **new** source in a fresh Docker output directory and review the two weak tests, the reconstructed power, mass and wall residuals. Use `--no-gifs` for the qualification.
+
+**Status:** P1-A and P1-B solver-free regression PASS; native qualification of the refactored source pending. Beam work remains out of scope.

@@ -59,7 +59,8 @@ results of these different models or treat them as equivalent solvers.
 
 The detailed source audit, concrete maintenance risks and staged refactoring
 criteria are in [`SWE_MOVING_TANK_P1_AUDIT.md`](SWE_MOVING_TANK_P1_AUDIT.md).
-The qualified script is intentionally unchanged at this stage.
+The native-qualified baseline remains pinned in Git history; P1-A/P1-B are
+separate presentation/reporting refactors and require native requalification.
 
 ## P1-A — Presentation cleanup done (9 December 2026)
 
@@ -78,6 +79,22 @@ values and file schemas have **not** changed. The new source SHA-256 is
 The original source hash in the qualified-baseline section remains the
 provenance of `weak_moments_v055.zip`. Native GetFEM/PETSc requalification
 of the refactored source is **still pending**.
+
+## P1-B — Reporting cleanup done (9 December 2026)
+
+`export_report()` now delegates to four named helpers for budget computation,
+CSV/JSON/NPZ writing, PNG plotting and human-readable text. Its existing
+signature, formulas, output bytes, file order, CLI and solver code are unchanged.
+Both native saved datasets were replayed with byte-identical outputs; an
+optional native weak-effort CSV path and centrifugal equilibrium plot also
+matched the previous version byte-for-byte. The updated SHA-256 is:
+
+`e3a73b98fad2d15a9f0f184de041646bf71994dacfd97df877fb46907813a796`
+
+**P1-B has passed offline and archived-data tests, but has NOT yet passed a
+fresh native GetFEM/PETSc solve.** Run the short paired native comparison
+before proceeding to P1-C. The older SHA-256 values remain pinned to their
+respective archived qualification evidence.
 
 ## Next code step (P1)
 

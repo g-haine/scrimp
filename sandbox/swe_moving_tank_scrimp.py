@@ -938,14 +938,32 @@ def cumtrapz(times: np.ndarray, signal: np.ndarray) -> np.ndarray:
     return out
 
 
-def export_report(data: dict[str, np.ndarray], cfg: Physics,
-                  folder: Path, *, equilibrium: bool,
-                  numerical_config: dict[str, Any] | None = None) -> None:
-    """CSV + NPZ + 3 readable PNGs + a text file, all from REAL solver states."""
-    import matplotlib
-    matplotlib.use("Agg")  # Docker/servers often have no graphical display.
-    import matplotlib.pyplot as plt
+@dataclass(frozen=True)
+class ReportBudget:
+    """Saved-state diagnostics, computed without changing GetFEM state or IO.
 
+    This is an accepted-node energy ledger with trapezoidal time powers,
+    *not* an exact PETSc TS-stage balance. The arrays are views of data or
+    derived NumPy arrays; immutability concerns the bundle, not its arrays.
+    """
+    time: np.ndarray
+    energy: np.ndarray
+    work: np.ndarray
+    loss: np.ndarray
+    ledger: np.ndarray
+    dmass: np.ndarray
+    scale_energy: float
+    scale_mass: float
+    max_wall: float
+    diagnostics: dict[str, Any]
+
+
+def compute_report_budget(data: dict[str, np.ndarray]) -> ReportBudget:
+    """Compute physical budget diagnostics in one solver-free operation.
+
+    Formulas are copied verbatim from the qualified export_report; do not
+    call these saved-state trapezoids a PETSc-internal time integration.
+    """
     t = data["time"]
     E = data["energy"]
     work = cumtrapz(t, data["input_power"])
@@ -993,6 +1011,16 @@ def export_report(data: dict[str, np.ndarray], cfg: Physics,
             max_eh_weak_moment=float(np.max(data["eh_weak_max_moment"])),
             eh_weak_dofs=int(data["eh_weak_dofs"][0]),
         )
+    return ReportBudget(t, E, work, loss, ledger, dmass,
+                        scaleE, scaleM, max_wall, diagnostics)
+
+
+def write_report_data(data: dict[str, np.ndarray], cfg: Physics,
+                      folder: Path, numerical_config: dict[str, Any] | None,
+                      budget: ReportBudget) -> None:
+    """Write the historical JSON, NPZ and CSV schemas in their original order."""
+    t, work, loss, ledger = budget.time, budget.work, budget.loss, budget.ledger
+    diagnostics = budget.diagnostics
     folder.mkdir(parents=True, exist_ok=True)
 
     # JSON retains the exact parameter names and a machine-readable verdict.
@@ -1040,6 +1068,15 @@ def export_report(data: dict[str, np.ndarray], cfg: Physics,
                     int(data['eh_weak_dofs'][i]),
                 ])
 
+
+
+def plot_report_figures(data: dict[str, np.ndarray], cfg: Physics,
+                        folder: Path, equilibrium: bool,
+                        budget: ReportBudget, plt: Any) -> None:
+    """Draw the three historical PNGs using already computed measurements."""
+    t, E, work, loss = budget.time, budget.energy, budget.work, budget.loss
+    ledger, dmass = budget.ledger, budget.dmass
+    scaleE, scaleM = budget.scale_energy, budget.scale_mass
     # Figure 1: a human sees the liquid profile AND the effects of spin.
     fig, axs = plt.subplots(2, 1, figsize=(10, 7.2), sharex=True,
                             constrained_layout=True)
@@ -1090,6 +1127,13 @@ def export_report(data: dict[str, np.ndarray], cfg: Physics,
     fig.savefig(folder / "03_energy_and_mass.png", dpi=160)
     plt.close(fig)
 
+
+
+def write_report_summary(data: dict[str, np.ndarray], folder: Path,
+                         budget: ReportBudget) -> None:
+    """Write and print the original human-readable diagnostic summary."""
+    t, E, work, loss = budget.time, budget.energy, budget.work, budget.loss
+    ledger, max_wall, diagnostics = budget.ledger, budget.max_wall, budget.diagnostics
     # Human-readable summary: not only a silent collection of files.
     report = [
         "SCRIMP 1.3.2 | ROTATING + TRANSLATING SHALLOW-WATER TANK",
@@ -1150,6 +1194,25 @@ def export_report(data: dict[str, np.ndarray], cfg: Physics,
         ]
     (folder / "summary.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
     print("\n".join(report), flush=True)
+
+
+def export_report(data: dict[str, np.ndarray], cfg: Physics,
+                  folder: Path, *, equilibrium: bool,
+                  numerical_config: dict[str, Any] | None = None) -> None:
+    """Publish the original native result files, without recalculating plots.
+
+    Preserve the historic execution order for byte-identical archives and
+    stable CLI behavior. A plot exception still propagates as it did before;
+    separating plot failure isolation is a distinct, testable P1 change.
+    """
+    import matplotlib
+    matplotlib.use("Agg")  # Docker/servers often have no graphical display.
+    import matplotlib.pyplot as plt
+
+    budget = compute_report_budget(data)
+    write_report_data(data, cfg, folder, numerical_config, budget)
+    plot_report_figures(data, cfg, folder, equilibrium, budget, plt)
+    write_report_summary(data, folder, budget)
 
 
 
