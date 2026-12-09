@@ -1018,3 +1018,104 @@ KKT/IFunction and BDF physical gates. If it fails, do not claim a
 qualified physical run; inspect the precise failing certificate.
 Only after that, perform MPI2/4 and a distinct viscous/PFEM
 comparison. No master, release or Actions changes.
+
+## 9 December 2026 — physical direct EPS bordered MPI=1 native BDF PASS
+
+**FIRST SUCCESSFUL PHYSICAL RUN** of the experimental distributed
+Hermitian-EPS left/right kernels + rank-reduced KKT + bordered
+PETSc/MUMPS algebraic-rate reconstruction, using the *unchanged*
+physical 1-D translating/rotating shallow-water model.
+
+The user's native Docker command ran the original
+`sandbox/swe_moving_tank_scrimp.py` with MPI=1, inviscid
+`--viscosity-form direct --nu 0`, `h=0.025`, `CG2/CG2`,
+`Q9`, `BDF dt=0.0005 T=0.002`, and the research-only explicit
+EPS spectral shift `SCRIMP_DAE_RANK_EPS_SHIFT=1e-4`. No physical,
+FE, DAE or KKT tolerances were changed.
+
+Native evidence:
+
+```text
+ISSUE43_EPS_SPECTRAL nullity=2 Jaa_size=332 gap=0.00268288564
+  shift=0.0001 null_max_defect=4.36701806e-14
+  attempts=[{'requested': 6, 'converged': 7, 'reason': 1, 'iterations': 5}]
+ISSUE43_EPS_REDUCED_KKT size=328 residual=1.93154507e-14
+  mumps_reason=4
+SPARSE DAE augmented KKT residual refinement=0:
+  8.015453486236e-13, KSP reason=4, iterations=1
+UNIFIED STATUS: PASS_NATIVE_SOLVE_WITH_DIAGNOSTICS
+PASS_SAVED_NATIVE_SOLUTIONS ... cases=1
+```
+
+The previous direct-EPS + rank-deficient LSQR reconstruction was
+correctly rejected at `2.70209e-07` in the original Jaa-rate
+residual. **Bordered MUMPS now passes the full native initializer's
+original DAE/KKT acceptance gates**, and the subsequent BDF solve,
+physical diagnostics, and independent saved-state verification pass.
+
+Recorded physical diagnostics: final H `22396.5216 J`, external
+work `0 J`, viscous loss `0 J`, final accepted-state trapezoidal
+energy-ledger defect `-6.43998e-05 J` (maximum relative
+`2.875e-09`), maximum relative wall speed
+`3.427e-17 m/s`, maximum momentum reconstruction defects
+`|P-Pcheck|=4.213e-16`,
+`|Ptheta-Ptheta_check|=1.421e-13`.
+The original driver explicitly warns: no certified complete
+wetted-wall load or exact PETSc TS internal-stage Hamiltonian
+identity. This success is **physical MPI=1 only**;
+reference-series numerical parity, MPI physical ranks 2/4,
+nonzero viscosity and explicit PFEM viscous port remain separate
+qualification gates. `SCRIMP_DAE_RANK_EPS_SHIFT=1e-4` is *not*
+a generic automatically selected algorithm parameter.
+
+### MPI physical execution caution and next smoke
+
+The full reporting driver currently performs
+`run_native_case(): folder.mkdir(..., exist_ok=False)` on all
+processes, then writes common CSV/JSON/NPZ in `run_unified()`
+without rank-0 serialization. It is **not safe** to simply change
+the previous full-driver command to `mpiexec -n 2` or `-n 4`:
+concurrent output creation/writes may fail or corrupt evidence.
+
+Research-only `sandbox/probe_issue43_physical_mpi.py`
+(commit `9b9de1f`) reuses the *exact existing* model-creation
+function, direct inviscid physics, GetFEM FE, BDF and EPS+bordered
+backend. It allocates a unique per-rank output directory,
+so the shared reporting functions are **never invoked**.
+It checks each rank's native initializer PASS, unchanged
+differential initial states, two hidden constraints, 328 reduced
+KKT size, original initial residual/tangency, positive PETSc TS
+convergence reason, agreed accepted BDF time grids and exact
+final time. It does *not* claim or write MPI wall/energy parity
+or certify the full rank-0 saved-field reporting workflow.
+
+**Native status of this new physical MPI probe: NOT RUN**.
+
+Use after fast-forwarding `research/sloshing-tank` on host;
+MPI=1 first, then MPI=2, MPI=4, fresh output per attempt:
+
+```bash
+cd /work
+python -m py_compile sandbox/probe_issue43_physical_mpi.py
+for N in 1 2 4; do
+  ROOT="sandbox/outputs/swe_moving_tank/issue43_eps_physical_smoke_mpi${N}"
+  LOG="${ROOT}.log"
+  SCRIMP_DAE_ALGEBRAIC_BACKEND=sparse \
+  SCRIMP_DAE_RANK_REDUCED_REFERENCE=0 \
+  SCRIMP_DAE_RANK_REDUCED_DISTRIBUTED=1 \
+  SCRIMP_DAE_RANK_SPECTRAL_ENGINE=eps \
+  SCRIMP_DAE_RANK_EPS_SHIFT=1e-4 \
+  SCRIMP_DAE_RANK_ALGEBRAIC_RATE_SOLVER=bordered_mumps \
+  timeout --signal=TERM --kill-after=10s 900s \
+    mpiexec -n "$N" python -u sandbox/probe_issue43_physical_mpi.py \
+    --output-root "$ROOT" > "$LOG" 2>&1
+  RC=$?
+  echo "MPI=$N exit=$RC"
+  grep -E 'ISSUE43_|PASS_|ERROR|Traceback' "$LOG" | tail -n 50
+  if [ "$RC" -ne 0 ]; then tail -n 60 "$LOG"; break; fi
+done
+```
+
+No integration into master, release, or GitHub Actions. Keep issue
+#43 open while physical MPI2/4, full reporting MPI safety, direct/PFEM
+viscous parity and generic shift selection are unresolved.
