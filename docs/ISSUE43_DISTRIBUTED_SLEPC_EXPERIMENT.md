@@ -1798,3 +1798,119 @@ Likewise, PFEM **MPI2/4** and a generic automatic EPS spectral
 shift remain unqualified. Preserve both archives and their
 provenance and issue #43 remains OPEN; all research work stays
 out of master/releases until the generic integration gates pass.
+
+## 9 Dec 2026 — joint direct/PFEM native FE parity formally PASS
+
+The user ran the **already existing** full
+`sandbox/swe_moving_tank_scrimp.py --compare-pfem --wall-audit`
+with MPI=1, real viscous `nu=0.001`, `h=0.1`,
+CG2/CG2–DG1, Q9, BDF `dt=0.002, T=0.04`,
+and opt-in distributed sparse EPS shift `2e-6`,
+effective EPS tolerance `1e-14`, bordered MUMPS algebraic
+rates and `SCRIMP_DAE_RANK_NULL_POLISH=1`.
+**Both independent GetFEM models solve successfully:**
+20 BDF steps accepted, zero rejected, zero nonlinear failures;
+21 accepted physical states each.
+
+**Strict DAE/linear-solver evidence:**
+
+| Item | Direct | PFEM |
+|---|---:|---:|
+| Total original GetFEM DOFs | 178 | 258 |
+| Jaa order | 92 | 172 |
+| Nullity of Jaa | 2 | 2 |
+| Original maximum EPS null defect | 3.71145093e-14 | 1.8847123e-10 |
+| Polishing mode | already_precise | bordered_mumps |
+| Final original null defect | 3.71145093e-14 | 7.48294351e-18 |
+| Reduced KKT size | 88 | 88 |
+| Reduced-KKT defect | 4.73054229e-14 | 5.20732129e-14 |
+| Original augmented KKT defect | 2.73890846e-13 | 2.86269244e-13 |
+| Original algebraic initial state defect | 2.69917014e-13 | 2.56904819e-13 |
+| Original algebraic accuracy target | 1e-11 | 1e-11 |
+
+Both formalisms preserve the original DAE and PETSc TS acceptance
+criteria. No artificial tolerances, physics, or approximation
+changes. The 80 DG1 port DOFs increase the algebraic block size
+but not the nullity.
+
+**Official in-memory FE-coefficient parity gate now PASSES.**
+The uploaded `issue43_viscous_pfem_direct_final_parity.zip` was
+read directly; its `report.json` contains:
+```text
+status = PASS_PFEM_DIRECT_PARITY_AND_WALL_DIAGNOSTICS
+problems = []
+field_parity:
+  alpha_h max_abs=2.6645352591003757e-15
+          max_relative=1.7763957444053533e-15 pass=True
+  alpha_u max_abs=5.339728659237153e-12
+          max_relative=4.737929139624333e-12 pass=True
+scalar_parity:
+  max_abs D=5.2909066017292616e-17 m
+  max_abs theta=8.673617379884035e-19 rad
+  max_abs omega=8.326672684688674e-17 rad/s
+energy_max_abs_parity_J=1.0913936421275139e-11
+wall_sum_max_abs_parity_N=3.246741764328931e-11
+```
+An independent `sandbox/swe_moving_tank_tests.py
+--check-output` returned:
+`PASS_SAVED_NATIVE_SOLUTIONS ... cases=2`.
+Both full serial archives are present with native accepted
+FE state arrays: direct (21,178), PFEM (21,258), same time grid.
+Raw complete coefficient arrays MUST NOT be compared elementwise
+across the different FE layouts; the existing
+`compare_native_fe_fields` correctly extracts matching physical
+GetFEM variables instead. The direct-vs-PFEM formal parity at
+this mesh/physics/time configuration is now **QUALIFIED**.
+
+The existing driver reminds us that the accepted-state energy
+ledger is based on time trapezoids, not actual internal PETSc
+TS-stage derivatives, and that complete wall force/torque remains
+an independent research question. These limits are unrelated to
+the new DAE initializer itself.
+
+### Next local physical MPI gate uses existing research probe
+
+The prior `sandbox/probe_issue43_physical_mpi.py` already
+verified the **inviscid direct** physical native DAE+BDF full FE
+parity at MPI1/2/4. It was limited by hardcoded
+`viscosity_form="direct"`, `nu=0`, `h=0.025`,
+`dt=0.0005, T=0.002`, and 658/332/328 fixed counts.
+
+Research-only `7f4e19e` now allows the *same* probe to select
+`--viscosity-form direct|pfem`, `--nu`,
+`--mesh-size`, `--dt`, `--final-time`, leaving
+the historical inviscid direct defaults unchanged and keeping
+the same physical `create_scrimp_system`, BDF, degree2/Q9,
+native `DPHS.solution`, canonical `save_native_states`
+and original strict DAE/KKT acceptance. The expected KKT
+dimension is now checked against the actual native
+differential DOFs plus the independently verified hidden
+nullity 2, rather than a hardcoded 328; full saved FE state
+shape is checked from native `init['dofs']` and the serial
+reference NPZ. The `PFEM` path also verifies that nullspace
+polishing was explicitly enabled. Only rank0 creates
+`native_states.npz` and `mpi_parity_report.json`, with
+rank-local working folders and no spurious `mesh/` paths.
+
+The existing offline `tests/test_issue43_physical_state_parity.py`
+was extended in research-only `b520486` to guard the reused
+PFEM-capable source and actual 21x258 accepted-state comparison
+without introducing new serializers or drivers.
+
+**New MPI PFEM probe change NOT YET run natively.** Next:
+1. `py_compile` the updated MPI probe and existing offline test.
+2. Run `tests/test_issue43_physical_state_parity.py`.
+3. Reuse this joint run's qualified serial reference
+`sandbox/outputs/swe_moving_tank/issue43_viscous_pfem_direct_final_parity/pfem/native_states.npz`
+to compare full PFEM 258-DOF trajectories at MPI=2 and 4.
+   Same EPS `shift=2e-6`, `tol=1e-14`, `null_polish=1`,
+   bordered MUMPS; keep original physical model/FE/BDF and
+   independent original DAE gate unchanged. Each MPI run must
+   use a **fresh output root** and cease on first failure.
+4. Only after that, broader generic DAE regressions and
+   an automatic robust spectral-shift selection for a production
+   default. The physical wall-force and PETSc stage-energy
+   research remains separate.
+
+Keep #43 OPEN; `research/sloshing-tank` only; no Actions,
+master/release, or unrelated code changed.
