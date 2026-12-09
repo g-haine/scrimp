@@ -571,3 +571,123 @@ explicitly postponed the generic rank initializer
 final qualification and master/release integration: no
 GitHub Actions, merges into master or production default
 changes are in scope.
+
+## 9 December 2026 — controlled spin-up from a flat free surface
+
+**Research objective:** observe the *dynamically computed* water profile
+approach the centrifugal parabola starting from
+`omega(0)=0`, `u_relative(x,0)=0`, `h(x,0)=mean_depth`.
+Here **zero means zero FREE-SURFACE DEFORMATION**, not zero
+water depth. All original weak PFEM, mechanical coupling, viscous
+realizations and DAE gates remain in force; the theoretical parabola
+is used only for diagnostics, NEVER to prescribe a solution.
+
+The model already contained the expected steady free-surface shape
+for constant spin and zero relative velocity:
+```text
+h_star(xi; omega) = mean_depth
+                   + omega²/(2*g)*(xi² - L²/12),
+xi in [-L/2,L/2].
+```
+The difference edge-minus-centre is `omega²*L²/(8*g)`.
+For `L=2 m, omega_target=.8 rad/s` it is about **32.6 mm**,
+clearly visible in an unexaggerated surface-DEFORMATION plot.
+
+The existing tank simulator now offers an **opt-in physical external
+torque**, not a prescribed angular speed:
+```text
+omega_cmd(t) = omega_target*(1-exp(-t/tau_ramp))
+I_ref = J_tank + rho*width*mean_depth*L³/12
+M_applied(t) = I_ref/tau_feedback * (omega_cmd(t)-omega_actual(t))
+```
+It uses the *actual algebraic angular speed* `om` inside the GetFEM
+macro, with the exact same formula in accepted-state physical
+power `M_applied*omega_actual`. Existing periodic force and torque
+amplitudes must be zero for this first spin-up demonstration; the
+existing model and its default `--spinup-target-spin None` are
+unchanged. The time constants specify a smooth applied torque,
+not an imposed rigid-body trajectory. The isolated `--equilibrium`
+flag is forbidden in spin-up (it would start at the target parabola).
+
+The THREE existing files retain their unique responsibilities:
+- `sandbox/swe_moving_tank_scrimp.py`: assemble the original PFEM
+  physical system; save accepted states, actual torque/work, angular
+  speed, the sampled-space RMS errors to both the instantaneous
+  and target theoretical parabolas, and velocity/wall/energy histories.
+- `sandbox/swe_moving_tank_tests.py`: validate *independently from
+  files* the start flat and at rest, true time-dependent torque and
+  power, native saved states, mass, wall impermeability, positive
+  dissipation, energy quadrature, profile-error provenance and
+  reported equilibrium indicators. There is **no claim of reaching
+  steady equilibrium simply because the simulation exits successfully**:
+  it prints `NOT_YET_NEAR_STEADY_PARABOLA` or
+  `NEAR_STEADY_PARABOLA` with explicit normalized criteria
+  (spin <1% off target, sampled profile RMS <5% of target parabola
+  amplitude, velocity scale <1%).
+- `sandbox/swe_moving_tank_media.py`: offline/render-only
+  `12_spinup_profiles_and_parabola.png`,
+  `13_spinup_physical_dashboard.png`,
+  `14_spinup_towards_parabola.gif`;
+  when comparing both viscous forms,
+  `15_spinup_direct_resistive_port_parity.png`.
+  It keeps the historical 01–11 figures/animations.
+  The new GIF uses **only genuinely accepted PETSc states**, no
+  manufactured time interpolation. Plots show `h-mean_depth`
+  in millimetres, not the much larger absolute fluid depth.
+  Its optional `--compare-startup-reference OLD_DIR` produces
+  `16_spinup_bdf2_startup_comparison.png`, overlays the two
+  BDF2 energy ledgers and instantaneous-parabola errors on
+  their OWN real time grids, and embeds it in the existing HTML.
+  It fails closed if initial physics, FE degrees/mesh, BDF dt, or
+  final time differ.
+
+### Initial native smoke test (not proof of physical equilibration)
+
+From the Docker `/work` checkout after host `git pull`, first
+execute the solver-free tests:
+```bash
+python -m py_compile sandbox/swe_moving_tank_scrimp.py \
+    sandbox/swe_moving_tank_tests.py sandbox/swe_moving_tank_media.py
+python sandbox/swe_moving_tank_tests.py --self-test
+```
+
+Then run a **fresh output directory**, with the previously qualified
+strict issue43 EPS+MUMPS environment settings and `-n 1`.
+Begin with a *single* `--viscosity-form resistive_port`
+spin-up, `--spinup-target-spin 0.8 --initial-spin 0
+--bump-height 0 --spinup-ramp-time 0.5
+--spinup-relaxation-time 1.0` and BDF2
+`--bdf-startup-substeps 4`, CG2/CG2-DG1 Q9.
+Choosing `nu=0.02` for a first visible numerical demonstration
+is deliberately *more viscous than the historical nu=.001
+qualification*: it encourages eventual relaxation but is
+**not** a calibrated fuel/water case. Run a short native smoke
+before longer `--final-time` studies; do not conclude that a
+short simulation has reached the parabola.
+
+Validate and render with the **TWO existing sidecar scripts**:
+```bash
+python sandbox/swe_moving_tank_tests.py --check-output OUTPUT_DIR
+python sandbox/swe_moving_tank_media.py --output-dir OUTPUT_DIR \
+    --gif-frames 64 --gif-fps 12
+```
+The media command builds existing images and GIFs, the additional
+parabola figures/GIF and a linked `index.html`. The online
+numerical report `report.json`, full FE `native_states.npz`,
+canonical `fields.npz`, mass/energy/port/wall histories remain
+immutable under rerendering.
+
+**Next, only if the independent single-form smoke passes:**
+repeat with `--compare-viscosity-forms --wall-audit` to qualify
+both weak viscous representations in this NEW forced-spinup
+configuration. Once a pair of matched old/new BDF2 startup
+experiments passes independently, use
+`swe_moving_tank_media.py --output-dir NEW_DIR
+--compare-startup-reference OLD_DIR`. The BDF2 comparison is
+an accepted-node quadrature defect, not an exact solution error.
+Do not infer temporal convergence or exact PETSc TS stage
+energy preservation from these figures.
+
+All changes on `research/sloshing-tank` with `[skip ci]`.
+The generic initializer's final qualification/master integration
+remains postponed as requested.
