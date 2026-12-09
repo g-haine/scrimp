@@ -395,9 +395,40 @@ def initialize_sparse_index_reduced_algebraic(system):
         # TRUE KKT residual is still too large. Defect correction must
         # use the original sparse operator, never normal-equation
         # estimates or an artificially relaxed acceptance threshold.
-        solver.solve(augmented_rhs, augmented_solution)
-        reason = int(solver.getConvergedReason())
-        iterations = int(solver.getIterationNumber())
+        # #43 experimental serial reference. The generic distributed
+        # PETSc/SLEPc nullspace backend is NOT qualified yet. Never select
+        # the dense-SVD reference implicitly or on more than one rank.
+        reference_mode = os.environ.get(
+            "SCRIMP_DAE_RANK_REDUCED_REFERENCE", "0"
+        ).strip()
+        if reference_mode not in ("0", "1"):
+            raise ValueError(
+                "SCRIMP_DAE_RANK_REDUCED_REFERENCE must be 0 or 1"
+            )
+        if reference_mode == "1":
+            from scrimp.utils.rank_reduced_reference import (
+                solve_native_serial_reference,
+            )
+            reduced = solve_native_serial_reference(
+                PETSc, mass, tangent, alg, augmented_rhs
+            )
+            # This vector is [all n native rates; na reactions] in
+            # ORIGINAL PETSc index order, not a local dense-KKT layout.
+            # The existing acceptance code below still verifies the
+            # original IFunction and differentiated constraints.
+            augmented_solution.setValues(
+                np.arange(n + len(alg), dtype=PETSc.IntType),
+                reduced.vector,
+            )
+            augmented_solution.assemble()
+            reason = int(reduced.report["native_mumps_ksp_reason"])
+            iterations = int(reduced.report["native_mumps_ksp_iterations"])
+            report["rank_reduced_reference"] = reduced.report
+            solver_type = "rank_reduced_serial_mumps_reference"
+        else:
+            solver.solve(augmented_rhs, augmented_solution)
+            reason = int(solver.getConvergedReason())
+            iterations = int(solver.getIterationNumber())
         augmented_error_vec = keep(aug.createVecLeft())
         correction = keep(aug.createVecRight())
         rhs_norm = float(augmented_rhs.norm())
@@ -406,6 +437,14 @@ def initialize_sparse_index_reduced_algebraic(system):
             aug.mult(augmented_solution, augmented_error_vec)
             augmented_error_vec.axpy(-1., augmented_rhs)
             augmented_error = float(augmented_error_vec.norm())
+            if (reference_mode == "1" and augmented_error >
+                    1e-10*max(1., rhs_norm)):
+                # Do NOT refine a reduced-KKT result by subsequently
+                # solving the structurally singular *unreduced* KKT.
+                raise InconsistentDAEInitialData(
+                    "Native reduced KKT failed original sparse matrix "
+                    f"verification: ||Kx-b||={augmented_error:.9g}"
+                )
             history_kkt.append(augmented_error)
             print(
                 f"SPARSE DAE augmented KKT residual refinement={refinement}: "
