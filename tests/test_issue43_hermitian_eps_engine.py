@@ -31,13 +31,13 @@ class HermitianEPSRules(unittest.TestCase):
     def test_spectral_search_is_bounded_and_increases(self):
         self.assertEqual(REQUESTS(100, 8), [6, 10, 18])
         self.assertEqual(REQUESTS(4, 2), [6])
-        self.assertEqual(REQUESTS(3, 8), [6])
+        self.assertEqual(REQUESTS(3, 8), [5])
         for n in (1, 2, 3, 4, 16, 100):
             for cap in (1, 2, 8, 32):
                 requests = REQUESTS(n, cap)
                 self.assertGreaterEqual(len(requests), 1)
                 self.assertEqual(requests, sorted(set(requests)))
-                self.assertLessEqual(max(requests), min(2*n, 2*cap+2))
+                self.assertLessEqual(max(requests), min(max(1, 2*n-1), 2*cap+2))
 
     def test_requires_explicit_shift_and_checks_observed_gap(self):
         func = ast.get_source_segment(TEXT, NODES["eps_shift_option"])
