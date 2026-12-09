@@ -73,9 +73,10 @@ class AutoEPSSelectionRules(unittest.TestCase):
                 None, self.matrix, norm, cutoff, 8, [])
 
     def test_refined_mesh_spectral_window_is_missing_zero_not_rank_certificate(self):
-        # Original h=0.05, Jaa=332/??, MPI1 log. The 18 converged
-        # Ritz values lie in a dense nonzero band near 1.6e-6 and
-        # NONE represents the two known physical zero directions.
+        # Original h=0.05, 498-DOF MPI1 tank log. The 18 converged
+        # Ritz values lie in a dense nonzero band near 1.6e-6;
+        # NONE resolves the near-zero directions expected from h=0.1.
+        # Their dimension on this mesh has NOT yet been certified.
         # The old auto algorithm treated the low end at 9.4e-7 as a
         # final rank ambiguity; it never attempted the smaller target.
         threshold=1.0010650124936385e-7
