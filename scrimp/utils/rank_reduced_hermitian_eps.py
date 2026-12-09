@@ -190,12 +190,18 @@ def direct_eps_nullspaces(slepc, matrix, norm, cutoff, cap, keep):
             raise UnsupportedDistributedRankReduction(
                 "Direct EPS target/shift configuration was overridden")
 
+        # Record the *effective* SLEPc tolerance after setFromOptions(),
+        # not merely the default specified in source. This distinguishes
+        # an ignored PETSC_OPTIONS override from numerical stagnation.
+        effective_tol, effective_max_it = eps.getTolerances()
         eps.solve()
         reason = int(eps.getConvergedReason())
         count = int(eps.getConverged())
         attempts.append({
             "requested": requested, "converged": count,
             "reason": reason, "iterations": int(eps.getIterationNumber()),
+            "effective_tol": float(effective_tol),
+            "effective_max_it": int(effective_max_it),
         })
         if reason <= 0 or count < requested:
             raise UnsupportedDistributedRankReduction(
