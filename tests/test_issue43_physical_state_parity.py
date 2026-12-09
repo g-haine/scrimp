@@ -128,6 +128,38 @@ class NativeStateArchiveReuse(unittest.TestCase):
         self.assertNotIn("np.savez_compressed(", text)
         self.assertIn("save_native_states(folder/'native_states.npz'", driver_text)
 
+class PhysicalMPIViscosityProbeReuse(unittest.TestCase):
+    def test_existing_mpi_probe_selects_direct_or_pfem_without_new_driver(self):
+        main = next(
+            n for n in tree.body
+            if isinstance(n, ast.FunctionDef) and n.name == "main")
+        source = ast.get_source_segment(text, main)
+        self.assertIn('choices=("direct", "pfem")', source)
+        self.assertIn('cfg = Physics(nu=args.nu)', source)
+        self.assertIn('viscosity_form=args.viscosity_form', source)
+        self.assertIn('states.shape != (t.size, dofs)', source)
+        self.assertIn('reduced.get("reduced_size") == differential_dofs + expected_nullity',
+                      source)
+        self.assertIn('nullspace_polishing", {}).get("enabled") is True',
+                      source)
+        self.assertIn('parity = check_accepted_state_parity(', source)
+        self.assertIn('save_native_states(root/"native_states.npz"', source)
+        self.assertNotIn('dofs=658 algebraic=332', source)
+        self.assertNotIn('Direct run only: PFEM', source)
+
+    def test_viscous_pfem_full_coefficient_width_is_supported(self):
+        times = np.arange(21,dtype=float)*.002
+        coefficients = np.arange(21*258, dtype=float).reshape((21,258))
+        report = CHECK(times,coefficients,times,coefficients.copy())
+        self.assertEqual(report["dofs"],258)
+        self.assertEqual(report["states"],21)
+        self.assertEqual(report["max_abs_dof_difference"],0.)
+        different=coefficients.copy()
+        different[10,257]+=1.
+        with self.assertRaisesRegex(RuntimeError,'dof_index=257'):
+            CHECK(times,different,times,coefficients)
+
+
 class RankLocalMeshOutputRules(unittest.TestCase):
     def test_in_memory_interval_does_not_create_empty_mesh_folder(self):
         # Both SCRIMP's output helper and the Interval mesher are lazy.
