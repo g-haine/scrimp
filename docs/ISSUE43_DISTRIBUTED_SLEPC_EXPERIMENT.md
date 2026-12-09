@@ -1,5 +1,19 @@
 # Issue #43 — experimental distributed PETSc/SLEPc rank-reduced initializer
 
+> **Terminology correction, 9 December 2026:** PFEM is the
+> **Partitioned Finite Element Method**, the mixed finite-element
+> discretization of the port-Hamiltonian model used by **both**
+> viscous representations. The historical phrase "PFEM viscosity"
+> in the time-stamped evidence below was an incorrect shorthand for
+> the **explicit resistive-port realization** `(f_r,e_r)`.
+> `direct` is the alternative weak viscous-term realization.
+> New driver CLI: `--viscosity-form direct|resistive_port`,
+> `--compare-viscosity-forms`; old `pfem` / `--compare-pfem`
+> accepted as aliases for reproducibility. New directories are
+> `resistive_port/`, old `pfem/` is readable. Historical zip names,
+> commit hashes, log lines and status strings remain unchanged.
+> **No physical or numerical result changes due to this renaming.**
+
 **Branch**: `research/sloshing-tank` only. **Release/master**: untouched.
 **Status (9 Dec 2026)**: native synthetic PETSc/SLEPc/MUMPS MPI 1/2/4 PASS; **658-DOF physical tank MPI qualification pending**.
 The independently qualified serial reference remains available via
@@ -988,13 +1002,16 @@ algebraic reconstruction.
 
 ### Physical viscosity semantics for the next comparisons
 
-`sandbox/swe_moving_tank_scrimp.py` has two alternative discretizations
-of **one** viscous dissipative mechanism. The `direct` brick inserts
+`sandbox/swe_moving_tank_scrimp.py` has two alternative **weak
+representations** of **one** viscous dissipative mechanism within the
+same mixed port-Hamiltonian PFEM method. The `direct` brick inserts
 `-4*rho*nu*alpha_h*Grad(e_u)*Grad(Test_alpha_u)` directly.
-`pfem` instead introduces algebraic
+The explicit `resistive_port` representation (historical input
+alias `pfem`) instead introduces algebraic
 `f_r=Grad(e_u)`, `e_r=4*rho*nu*alpha_h*f_r` on a DG space
-and the resistive power `-int e_r*f_r`. PFEM *replaces* the direct
-brick rather than augmenting it. There is no independent normal
+and the resistive power `-int e_r*f_r`. The **resistive-port
+representation** replaces the direct viscous brick rather than
+augmenting it. There is no independent normal
 wall-stress boundary brick or a certified complete shell load.
 
 For the first physical EPS attempt and its exact-repeat control,
