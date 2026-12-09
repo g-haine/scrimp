@@ -579,25 +579,46 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
         jda=jac.createSubMatrix(index_d,index_a)
         jad=jac.createSubMatrix(index_a,index_d)
         keep.extend((aa,mdd,jda,jad))
-        at=aa.copy()
-        at.transpose()
-        keep.append(at)
         norm=float(aa.norm(PETSc.NormType.FROBENIUS))
         threshold=max(1e-13,cutoff*norm)
-        # Request one *resolved nonzero* value beyond all possible zeros.
-        nsv=min(len(a),cap+1)
-        vv=[]
-        ww=[]
-        try:
-            sv=_small_singular_vectors(SLEPc,aa,nsv,'scrimp_dae_rank_right_',vv)
-            st=_small_singular_vectors(SLEPc,at,nsv,'scrimp_dae_rank_left_',ww)
-        finally:
-            # Even a partially converged second SVD must not leak
-            # distributed PETSc vectors from the first SVD.
-            keep.extend(vv)
-            keep.extend(ww)
-        w,v,left_orthogonalization,right_orthogonalization,null_defects = (
-            _certify_real_nullspaces(aa,sv,st,vv,ww,norm,cutoff,cap,keep))
+        spectral_engine=os.environ.get(
+            "SCRIMP_DAE_RANK_SPECTRAL_ENGINE", "svd").strip().lower()
+        if spectral_engine not in ("svd", "eps"):
+            raise UnsupportedDistributedRankReduction(
+                "SCRIMP_DAE_RANK_SPECTRAL_ENGINE must be 'svd' or 'eps'")
+        eps_diagnostics={}
+        sv=st=np.asarray([],dtype=float)
+        if spectral_engine == "eps":
+            # The direct Hermitian eigensolver preserves *zero* eigenmodes,
+            # which SVD.CYCLIC can filter. Unlike the historic SVD mode,
+            # an explicit nonzero spectral shift is required and certified.
+            from scrimp.utils.rank_reduced_hermitian_eps import (
+                direct_eps_nullspaces,
+            )
+            eps_diagnostics=direct_eps_nullspaces(
+                SLEPc,aa,norm,cutoff,cap,keep)
+            w=eps_diagnostics["w"]
+            v=eps_diagnostics["v"]
+            left_orthogonalization=eps_diagnostics["left_diag"]
+            right_orthogonalization=eps_diagnostics["right_diag"]
+            null_defects=eps_diagnostics["defects"]
+        else:
+            at=aa.copy()
+            at.transpose()
+            keep.append(at)
+            # Preserve the historical SVD backend until EPS is qualified
+            # on a real model, and ultimately against the serial oracle.
+            nsv=min(len(a),cap+1)
+            vv=[]
+            ww=[]
+            try:
+                sv=_small_singular_vectors(SLEPc,aa,nsv,'scrimp_dae_rank_right_',vv)
+                st=_small_singular_vectors(SLEPc,at,nsv,'scrimp_dae_rank_left_',ww)
+            finally:
+                keep.extend(vv)
+                keep.extend(ww)
+            w,v,left_orthogonalization,right_orthogonalization,null_defects = (
+                _certify_real_nullspaces(aa,sv,st,vv,ww,norm,cutoff,cap,keep))
         b_alg=_native_b_alg(aa,augmented_rhs,n,len(a))
         keep.append(b_alg)
         reduced,rhs=_form_reduced_kkt(
@@ -610,7 +631,11 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
         # Reuse the caller's original KKT constructor (native distributed AIJ)
         # for independent original-matrix verification after return.
         report={
-            'backend':'rank_reduced_distributed_slepc_mumps_experimental',
+            'backend':(
+                'rank_reduced_distributed_hermitian_eps_mumps_experimental'
+                if spectral_engine == 'eps'
+                else 'rank_reduced_distributed_slepc_mumps_experimental'),
+            'spectral_engine':spectral_engine,
             'mpi_ranks':int(jac.getComm().getSize()),
             'dofs':n,'differential_dofs':len(d),'algebraic_dofs':len(a),
             'rank_jaa':len(a)-len(v),'nullity_jaa':len(v),
@@ -618,6 +643,10 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
             'singular_cutoff':threshold,
             'smallest_right_singular_values':list(map(float,sv)),
             'smallest_left_singular_values':list(map(float,st)),
+            'hermitian_eps_eigenvalues':eps_diagnostics.get('eigenvalues',[]),
+            'hermitian_eps_shift':eps_diagnostics.get('shift'),
+            'hermitian_eps_first_positive_gap':eps_diagnostics.get('spectral_gap'),
+            'hermitian_eps_attempts':eps_diagnostics.get('attempts',[]),
             'nullspace_residuals':null_defects,
             'imaginary_original_operator_max_abs':imaginary_operator_max,
             'left_nullspace_orthogonalization':left_orthogonalization,
