@@ -873,6 +873,13 @@ def sample_solution(sys, cfg: Physics, npoints: int, *,
         "fluid_relative_momentum", "fluid_first_relative_momentum",
         "weak_eh_gradient", "weak_advection",
     )}
+    if cfg.spinup_target_spin is not None:
+        values.update({key: [] for key in (
+            "spinup_command_omega", "spinup_torque_Nm",
+            "spinup_profile_rms_current_parabola_m",
+            "spinup_profile_rms_target_parabola_m",
+            "spinup_max_abs_relative_speed_mps",
+        )})
     if weak_eh_probe is not None:
         values.update({key: [] for key in (
             "eh_weak_dual_l2", "eh_weak_relative_l2",
@@ -930,6 +937,18 @@ def sample_solution(sys, cfg: Physics, npoints: int, *,
         )
         F = cfg.force_amplitude * np.sin(2 * np.pi * t)
         T = applied_torque(float(t),omega,cfg)
+        if cfg.spinup_target_spin is not None:
+            current_profile=centrifugal_parabola(xi,cfg,omega)
+            target_profile=centrifugal_parabola(
+                xi,cfg,cfg.spinup_target_spin)
+            values["spinup_command_omega"].append(commanded_spin(float(t),cfg))
+            values["spinup_torque_Nm"].append(T)
+            values["spinup_profile_rms_current_parabola_m"].append(
+                float(np.sqrt(np.trapezoid((h-current_profile)**2,xi)/cfg.length)))
+            values["spinup_profile_rms_target_parabola_m"].append(
+                float(np.sqrt(np.trapezoid((h-target_profile)**2,xi)/cfg.length)))
+            values["spinup_max_abs_relative_speed_mps"].append(
+                float(np.max(np.abs(rel_u))))
 
         values["h"].append(h)
         values["relative_u"].append(rel_u)
@@ -1081,6 +1100,19 @@ def compute_report_budget(data: dict[str, np.ndarray]) -> ReportBudget:
         "initial_translation": float(data["D"][0]),
         "final_translation": float(data["D"][-1]),
     }
+    if "spinup_profile_rms_current_parabola_m" in data:
+        diagnostics.update({
+            "spinup_final_omega_radps":float(data["omega"][-1]),
+            "spinup_final_command_omega_radps":float(data["spinup_command_omega"][-1]),
+            "spinup_final_torque_Nm":float(data["spinup_torque_Nm"][-1]),
+            "spinup_final_profile_rms_current_parabola_m":float(
+                data["spinup_profile_rms_current_parabola_m"][-1]),
+            "spinup_final_profile_rms_target_parabola_m":float(
+                data["spinup_profile_rms_target_parabola_m"][-1]),
+            "spinup_final_max_abs_relative_speed_mps":float(
+                data["spinup_max_abs_relative_speed_mps"][-1]),
+            "spinup_profile_norm_provenance":"sampled-xi trapezoidal RMS; not exact FE norm",
+        })
     if "eh_weak_dual_l2" in data:
         diagnostics.update(
             max_eh_weak_dual_l2=float(np.max(data["eh_weak_dual_l2"])),
@@ -1211,6 +1243,19 @@ def write_report_summary(data: dict[str, np.ndarray], folder: Path,
             f"  max absolute weak DOF  : {diagnostics['max_eh_weak_moment']:.6e}",
             "  strong L2 gap is an FE representation error, not this weak residual.",
             "  weak_eh_audit.csv stores every accepted-state native measurement.",
+        ]
+    if "spinup_profile_rms_current_parabola_m" in data:
+        report += [
+            "",
+            "SPIN-UP FROM FLAT REST (reference parabola NOT imposed):",
+            f"  target omega       : {data['spinup_command_omega'][-1]:.6g} rad/s (ramped)",
+            f"  actual omega       : {data['omega'][-1]:.6g} rad/s",
+            f"  applied final torque: {data['spinup_torque_Nm'][-1]:.6g} N m",
+            f"  profile RMS vs parabola at omega(t): {data['spinup_profile_rms_current_parabola_m'][-1]:.6g} m",
+            f"  profile RMS vs target parabola: {data['spinup_profile_rms_target_parabola_m'][-1]:.6g} m",
+            f"  max final relative speed: {data['spinup_max_abs_relative_speed_mps'][-1]:.6g} m/s",
+            "  RMS is sampled-xi trapezoidal, NOT a FE-native L2 norm.",
+            "  These are observations: reaching true equilibrium must be verified.",
         ]
     (folder / "summary.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
     print("\n".join(report), flush=True)
@@ -2102,6 +2147,12 @@ def scientific_limitations(args):
     ]
     if args.physics_preset=='aircraft':
         limitations.append('Jet A-1/aircraft parameters are exploratory conference options and have NOT been qualified in this configuration.')
+    if args.spinup_target_spin is not None:
+        limitations.append(
+            'Spin-up is an external proportional torque controller, not an imposed angular velocity. '
+            'The centrifugal parabola is a theoretical constant-speed equilibrium reference; '
+            'it is NOT injected as a numerical boundary or initial condition. '
+            'The sampled-xi profile error does not prove convergence or FE-native accuracy.')
     if args.scheme=='theta_midpoint':
         limitations.append('Non-endpoint midpoint can leave saved DAE algebraic endpoints inconsistent; do not treat as qualified.')
     return limitations
