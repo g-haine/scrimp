@@ -636,11 +636,27 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
                 keep.extend(ww)
             w,v,left_orthogonalization,right_orthogonalization,null_defects = (
                 _certify_real_nullspaces(aa,sv,st,vv,ww,norm,cutoff,cap,keep))
+        if spectral_engine == "eps" and jac.getComm().getRank() == 0:
+            print(
+                "ISSUE43_EPS_SPECTRAL "
+                f"nullity={len(v)} Jaa_size={len(a)} "
+                f"gap={eps_diagnostics['spectral_gap']:.9g} "
+                f"shift={eps_diagnostics['shift']:.9g} "
+                f"null_max_defect={max(null_defects,default=0.):.9g} "
+                f"attempts={eps_diagnostics['attempts']}",
+                flush=True,
+            )
         b_alg=_native_b_alg(aa,augmented_rhs,n,len(a))
         keep.append(b_alg)
         reduced,rhs=_form_reduced_kkt(
             mdd,jda,jad,w,v,augmented_rhs,b_alg,d,n,keep)
         solution,reason,its,kkt_defect=_mumps_solve(reduced,rhs,keep)
+        if spectral_engine == "eps" and jac.getComm().getRank() == 0:
+            print(
+                f"ISSUE43_EPS_REDUCED_KKT size={len(d)+len(v)} "
+                f"residual={kkt_defect:.9g} mumps_reason={reason}",
+                flush=True,
+            )
         rate_method=os.environ.get(
             "SCRIMP_DAE_RANK_ALGEBRAIC_RATE_SOLVER",
             "bordered_mumps" if spectral_engine == "eps" else "lsqr",
