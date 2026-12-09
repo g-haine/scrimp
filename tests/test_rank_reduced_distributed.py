@@ -130,6 +130,63 @@ class RankRules(unittest.TestCase):
         self.assertIn(('type', 'cyclic'), calls)
         self.assertLess(calls.index(('type', 'cyclic')), calls.index('options'))
 
+    def test_nonpositive_slepc_reason_reports_converged_triplets(self):
+        """Physical MPI=1 reported 14 converged triplets with nsv=9."""
+        class FakeVec:
+            def destroy(self):
+                pass
+
+        class FakeOperator:
+            def getComm(self):
+                return 'fake_comm'
+            def createVecLeft(self):
+                return FakeVec()
+            def createVecRight(self):
+                return FakeVec()
+
+        class FailedSVD:
+            class Type:
+                CYCLIC = 'cyclic'
+            class Which:
+                SMALLEST = 'smallest'
+            def create(self, comm):
+                return self
+            def setOperator(self, op):
+                pass
+            def setOptionsPrefix(self, prefix):
+                pass
+            def setType(self, typ):
+                pass
+            def setWhichSingularTriplets(self, which):
+                pass
+            def setDimensions(self, *, nsv):
+                self.nsv = nsv
+            def setTolerances(self, **kwargs):
+                pass
+            def setFromOptions(self):
+                pass
+            def solve(self):
+                pass
+            def getConvergedReason(self):
+                return -1
+            def getConverged(self):
+                return 14
+            def getIterationNumber(self):
+                return 3000
+            def getSingularTriplet(self, i, left, right):
+                return 0. if i < 13 else 2.
+            def destroy(self):
+                pass
+
+        class FakeSLEPc:
+            SVD = FailedSVD
+
+        with self.assertRaisesRegex(ValueError,
+                                    'reason=-1, iterations=3000, converged=14, requested=9') as caught:
+            ENV['_small_singular_vectors'](
+                FakeSLEPc, FakeOperator(), 9, 'scrimp_dae_rank_right_', [])
+        self.assertIn('available_sigmas=', str(caught.exception))
+
     def test_ambiguity_error_exposes_actual_slepc_values(self):
         with self.assertRaisesRegex(ValueError, 'singular_values='):
             ENV['_check_certificate']([2e-10, .03], 3.64, 1e-10, 8)
