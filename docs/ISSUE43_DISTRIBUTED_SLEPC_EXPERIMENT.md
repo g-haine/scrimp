@@ -1597,3 +1597,49 @@ checkpoint/archive format, Actions, master or release changes.
 The general automatic spectral-shift policy and broader
 model-independent DAE qualification remain open gates for a
 future default algorithm.
+
+### Numerical refinement guard added before local tests
+
+Research-only `15f376f` makes the opt-in
+`SCRIMP_DAE_RANK_NULL_POLISH=1` **skip any LU polishing**
+when the already-certified maximum original Jaa left/right
+null defect is `<=1e-12`; such bases remain byte-for-byte
+untouched, preserving the existing qualified synthetic and
+inviscid MPI trajectory behavior. When the original defect
+exceeds `1e-12` (as for PFEM's `1.8847123e-10`),
+the shared bordered MUMPS polishing runs and must pass the
+original independent absolute `1e-11` null certificate.
+Log `ISSUE43_EPS_POLISH mode=already_precise|bordered_mumps`
+distinguishes the cases.
+
+Research-only `ed78b3a` extends the **existing** source-only
+Hermitian-EPS tests to assert that this feature is opt-in,
+uses PETSc/MUMPS's *shared* border assembler, reuses
+`KSP.solveTranspose()`, keeps the original unpolished default,
+and re-certifies the original A/A.T. The source-only suite
+now has 6 tests; the native `tests/test_issue43_algebraic_bordered.py`
+suite has 7 tests per rank (original 4 plus nonnormal polishing,
+PFEM-like small-gap polishing, and nullity-zero no-op).
+All new tests and native PFEM results are **pending execution**.
+
+Suggested native local order after pulling:
+```bash
+cd /work
+python -m py_compile \
+  scrimp/utils/rank_reduced_algebraic_bordered.py \
+  scrimp/utils/rank_reduced_distributed.py \
+  tests/test_issue43_algebraic_bordered.py \
+  tests/test_issue43_hermitian_eps_engine.py
+python tests/test_issue43_hermitian_eps_engine.py
+for N in 1 2 4; do
+  mpiexec -n "$N" python tests/test_issue43_algebraic_bordered.py || break
+done
+```
+Only after these tests, rerun the previous 9 integrated
+synthetic EPS KKT cases with polishing enabled, then
+the standard **PFEM-only** viscous `CG2/CG2-DG1 h=0.1 Q9`,
+`nu=0.001`, `BDF dt=0.002 T=0.04` case in a
+fresh directory. The goal is `ISSUE43_EPS_POLISH
+mode=bordered_mumps` with reduced
+`||Jaa*V*eta||` and full native `||F_a||<=1e-11`,
+without modifying any DAE, rank, physics or power gates.
