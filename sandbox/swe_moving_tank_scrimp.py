@@ -391,7 +391,10 @@ def set_tank_domain(sys, *, S, gf, cfg: Physics, mesh_size: float, quadrature_or
     """Create the original SCRIMP 1-D domain and set Gauss quadrature before any bricks."""
     domain = S.Domain(
         "Interval", {"L": cfg.length, "h": mesh_size},
-        mesh_output_dir=sys.get_output_path("mesh", create=True),
+        # Interval meshes are built in memory; create no empty mesh/
+        # directory in each MPI rank output. File-based geometries still
+        # create their destination lazily via utils.mesh._mesh_file().
+        mesh_output_dir=sys.get_output_path("mesh", create=False),
     )
     if quadrature_order != 5:
         # Research-only workaround: SCRIMP 1.3.2 Domain has no public
