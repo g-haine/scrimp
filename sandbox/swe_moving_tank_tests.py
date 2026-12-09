@@ -261,6 +261,16 @@ def test_spinup_synthetic_evidence() -> None:
         assert right.get_markevery() is not None
         assert np.isclose(right.get_ydata()[-1],11.21425)
         plt.close(hydro_fig)
+        direct_power=viscous_power_identity_series(wall_rows)
+        assert direct_power["compared"]=={}
+        assert direct_power["differences_W"]=={}
+        assert direct_power["max_abs_errors_W"]=={}
+        assert direct_power["relative_max_errors"]=={}
+        assert np.isclose(direct_power["reference_power_scale_W"],.001)
+        zero_power=viscous_power_identity_series([
+            {"t":0., "P_diss_gradient_W":0.}])
+        assert zero_power["reference_power_scale_W"]==0.
+        assert zero_power["relative_max_errors"]=={}
         wall_files=visualize_wall_and_power(wall_rows,folder,"synthetic")
         assert "06_wall_terms_not_total_force.png" in wall_files
         for wall_file in wall_files:
