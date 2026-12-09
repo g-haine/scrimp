@@ -743,3 +743,84 @@ unchanged. Neither MPI2 nor MPI4 are natively qualified yet.
 stopping on first error and recording diagnostic logs. The full
 physical 658-DOF case, arbitrary numerical nullity/completeness,
 MPI scaling and KKT/IFunction residual gates remain pending.
+
+## 9 December 2026 — experimental direct-EPS backend integrated as strict opt-in
+
+The user's native `sandbox/probe_issue43_direct_eps_mpi.py` qualification
+now **passes MPI 1, 2, and 4** for both the rank-2 diagonal and the
+nonnormal matrices, with a retained global nullity of 2 on both
+sides. Six native cases passed with maximum original `A/A.T` kernel
+defects ranging from `1.413e-16` to `4.564e-14`.
+All seven source-only half-projection tests also passed.
+
+The experimental direct Hermitian EPS spectral extractor is now in
+`scrimp/utils/rank_reduced_hermitian_eps.py` and is reachable through
+the **existing** sparse-index DAE/KKT solver only when:
+
+```bash
+SCRIMP_DAE_ALGEBRAIC_BACKEND=sparse
+SCRIMP_DAE_RANK_REDUCED_REFERENCE=0
+SCRIMP_DAE_RANK_REDUCED_DISTRIBUTED=1
+SCRIMP_DAE_RANK_SPECTRAL_ENGINE=eps
+SCRIMP_DAE_RANK_EPS_SHIFT=<positive value chosen for this experiment>
+```
+
+The previous `SVD.CYCLIC` engine remains the **default** (`svd`);
+nothing is enabled automatically in SCRIMP or in the physical model.
+The numerical shift is **mandatory** for this experimental pathway:
+there is no arbitrary default and no assumption of a particular
+physical nullity. The shift must be outside the numerical null band,
+and a resolved nonzero spectral gap must subsequently show that the
+shift lies closer to zero than to the nearest positive singular
+value. If not, the method **rejects** the attempted initialization.
+
+The new engine constructs the distributed sparse Hermitian block
+matrix with `MatNest` and its actual global column index sets,
+uses a bounded EPS Krylov-Schur target/shift-invert LU/MUMPS search,
+checks individual original Hermitian Ritz-vector residuals and
+orthogonality, rejects values near the original relative-rank
+threshold, reconstructs independent real left/right bases with
+distributed PETSc/Gram operations, verifies a balanced `2*k`
+Hermitian zero multiplicity, and runs unchanged original
+`Jaa*v`/`Jaa.T*w` certificates. Only then does the existing
+rank-reduced KKT/MUMPS/reaction reconstruction path execute;
+the caller's full original KKT and nonlinear IFunction checks remain
+mandatory.
+
+Bounded EPS requests start at up to six eigenpairs and expand only
+if no admissible first nonzero pair bounds the nullspace. A positive
+EPS convergence reason alone does **not** establish completeness.
+Even the bounded gap and returned Ritz residuals establish only a
+numerical, experimentally qualified rank under the SLEPc small-
+eigenpair ordering; a mathematical guarantee of all missed interior
+modes requires stronger spectral enclosure methods.
+
+**Native validation of the new integrated engine remains PENDING.**
+The following steps should be run on the user’s Docker, after
+fast-forwarding `research/sloshing-tank` on the Ubuntu host:
+
+```bash
+cd /work
+python -m py_compile \
+  scrimp/utils/rank_reduced_hermitian_eps.py \
+  scrimp/utils/rank_reduced_distributed.py \
+  scrimp/utils/sparse_index_reduced_dae.py \
+  tests/test_issue43_hermitian_eps_engine.py
+python tests/test_issue43_hermitian_eps_engine.py
+python tests/test_rank_reduced_distributed.py
+SCRIMP_DAE_RANK_SPECTRAL_ENGINE=eps \
+SCRIMP_DAE_RANK_EPS_SHIFT=0.1 \
+timeout --signal=TERM --kill-after=5s 90s \
+  mpiexec -n 1 python -u \
+  tests/test_rank_reduced_distributed.py --native-smoke
+```
+
+If MPI=1 native integrated synthetic KKT passes, repeat MPI=2
+and MPI=4 (distinct logs, stop at first failure), verifying original
+KKT residuals and all nullities 2, 0, 1. Only *after* these gates
+does the physical 658-DOF MPI=1 experiment with its previously
+observed gap (~0.00268) and an explicitly chosen shift (e.g.
+`SCRIMP_DAE_RANK_EPS_SHIFT=1e-4`) become meaningful.
+
+No GitHub Actions, no master/release changes, no physical result
+claimed. #43 remains open.
