@@ -442,7 +442,7 @@ def initialize_sparse_index_reduced_algebraic(system):
                 report["rank_reduced_distributed"] = reduced.report
             finally:
                 reduced.vector.destroy()
-            solver_type = "rank_reduced_distributed_slepc_mumps_experimental"
+            solver_type = reduced.report["backend"]
         elif reference_mode == "1":
             from scrimp.utils.rank_reduced_reference import (
                 solve_native_serial_reference,
