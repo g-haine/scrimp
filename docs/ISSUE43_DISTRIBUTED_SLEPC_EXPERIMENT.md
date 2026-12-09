@@ -1119,3 +1119,99 @@ done
 No integration into master, release, or GitHub Actions. Keep issue
 #43 open while physical MPI2/4, full reporting MPI safety, direct/PFEM
 viscous parity and generic shift selection are unresolved.
+
+## 9 December 2026 — physical direct EPS bordered MPI 1/2/4 solver PASS; saved FE parity probe
+
+The user's native `sandbox/probe_issue43_physical_mpi.py`
+**passed** in all MPI=1, MPI=2 and MPI=4 for the real
+658-DOF inviscid moving-tank GetFEM model, with the same
+`CG2/CG2`, `Q9`, `h=0.025`, `nu=0`, `direct` viscosity form,
+BDF `dt=0.0005` and `T=0.002`. The rank-local folders
+prevented shared saved-data writers from racing. The physical model,
+DAE/KKT/IFunction and BDF integrator tolerances were unchanged.
+
+All three experiments qualified:
+
+| Item | MPI=1 | MPI=2 | MPI=4 |
+|---|---:|---:|---:|
+| Jaa algebraic size | 332 | 332 | 332 |
+| Real nullity | 2 | 2 | 2 |
+| First nonzero singular value | 0.00268288564 | 0.00268288564 | 0.00268288564 |
+| Max certified EPS null-vector residual | 4.36701806e-14 | 1.29961134e-14 | 1.98123719e-14 |
+| Reduced KKT size | 328 | 328 | 328 |
+| Reduced KKT residual | 1.93154507e-14 | 1.91864982e-14 | 2.47124033e-14 |
+| Max native initial full residual | 8.01531127e-13 | 7.95340931e-13 | 7.95363601e-13 |
+| Max initial differentiated-constraint residual | 3.80858473e-15 | 4.22468541e-14 | 4.04199909e-14 |
+| Max final initial algebraic residual | 8.01298307e-13 | 7.95109480e-13 | 7.94979180e-13 |
+
+Every physical run accepted exactly 4 BDF steps (5 saved
+states, final time `0.002`) with **zero rejected steps and zero
+nonlinear-solver failures**; logs show 14 nonlinear and 14 linear
+iterations. All three printed `PASS_ISSUE43_PHYSICAL_MPI_SOLVER`.
+No physical MPI2/4 mass, wall, full FE field, energy ledger or
+trajectory parity with the serial-reference saved results has been
+certified *yet*. The user-supplied ZIP contains only rank-local
+mesh/log directories and not FE state snapshots; the original
+in-memory probe did not archive these.
+
+### Research-only independent physical MPI FE coefficient parity
+
+Updated `sandbox/probe_issue43_physical_mpi.py`
+(commits `f965da6`, `e7b9dd3`) optionally reads a previously
+**qualified** MPI=1 `native_states.npz` as a reference using
+`--reference-state-file`. All processes still solve independently
+with GetFEM/PETSc; after the accepted solve, the probe checks the
+full shape/finite values of the locally replicated FE coefficient
+trajectories (5 states, 658 DOFs), quantifies full-array MPI
+rank spread using only reductions on **diagnostic state arrays**,
+checks accepted-time agreement, and checks every DOF at every
+accepted time against the MPI=1 reference at explicit research
+`atol=rtol=1e-9`. These parity criteria are independent
+diagnostics and do not relax any DAE, KKT, solver or physics gate.
+The probe now writes **only on rank 0** a single archived
+`native_states_rank0.npz` and `mpi_parity_report.json` in the
+top-level fresh output directory. It does not write or gather
+distributed FE matrices or EPS eigenvectors.
+
+Offline regression `tests/test_issue43_physical_state_parity.py`
+(`5d2d331`) covers exact/roundoff agreement, single-DOF drift
+rejection, mismatched time grids, wrong DOF count, nonfinite
+fields and invalid temporal order.
+
+**None of the new parity checks has run natively yet.** The next
+local user gate is:
+
+```bash
+cd /work
+python -m py_compile sandbox/probe_issue43_physical_mpi.py \
+  tests/test_issue43_physical_state_parity.py
+python tests/test_issue43_physical_state_parity.py
+REF=sandbox/outputs/swe_moving_tank/issue43_eps_bordered_physical_mpi1/native/native_states.npz
+test -f "$REF"
+for N in 1 2 4; do
+  ROOT="sandbox/outputs/swe_moving_tank/issue43_eps_physical_parity_mpi${N}"
+  LOG="${ROOT}.log"
+  SCRIMP_DAE_ALGEBRAIC_BACKEND=sparse \
+  SCRIMP_DAE_RANK_REDUCED_REFERENCE=0 \
+  SCRIMP_DAE_RANK_REDUCED_DISTRIBUTED=1 \
+  SCRIMP_DAE_RANK_SPECTRAL_ENGINE=eps \
+  SCRIMP_DAE_RANK_EPS_SHIFT=1e-4 \
+  SCRIMP_DAE_RANK_ALGEBRAIC_RATE_SOLVER=bordered_mumps \
+  timeout --signal=TERM --kill-after=10s 900s \
+    mpiexec -n "$N" python -u sandbox/probe_issue43_physical_mpi.py \
+    --output-root "$ROOT" --reference-state-file "$REF" \
+    > "$LOG" 2>&1
+  RC=$?
+  echo "MPI=$N exit=$RC"
+  grep -E 'ISSUE43_|PASS_|ERROR|Traceback' "$LOG" | tail -n 40
+  if [ "$RC" -ne 0 ]; then tail -n 60 "$LOG"; break; fi
+done
+```
+
+A passing FE coefficient parity test is **not the same as
+independently recomputing** the original GetFEM energy/mass/wall
+diagnostics under parallel output. That remains an additional
+separate gate, as do an automatically chosen spectral shift,
+direct-vs-PFEM viscous/nonviscous parities, negative cases and
+potential scaling/performance measurements. Keep #43 OPEN;
+research branch only, `[skip ci]`, no master/release changes.
