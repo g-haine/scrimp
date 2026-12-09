@@ -409,6 +409,129 @@ def unified_self_test():
     print('PASS_UNIFIED_OFFLINE_SELF_TESTS (NOT native GetFEM/PETSc)')
 
 
+def verify_spinup_fields(data: dict[str, np.ndarray], cfg: Physics) -> dict:
+    """Independent saved-state verification; NOT a PETSc solve or convergence proof.
+
+    Fail on inconsistent physical/archived observations. A trajectory
+    that has NOT YET equilibrated remains valid and is reported as such.
+    The theoretical parabola is never fitted to the simulated profile.
+    """
+    if cfg.spinup_target_spin is None:
+        raise ValueError("Spin-up verification requires an active spin-up preset")
+    cfg.validate()
+    needed=("time","xi","h","relative_u","omega","V","mass",
+            "spinup_command_omega","spinup_torque_Nm",
+            "spinup_profile_rms_current_parabola_m",
+            "spinup_profile_rms_target_parabola_m",
+            "spinup_max_abs_relative_speed_mps",
+            "viscous_power","input_power","input_work",
+            "cumulative_viscous_loss","energy","energy_ledger",
+            "wall_u_left","wall_u_right")
+    missing=[key for key in needed if key not in data]
+    if missing:
+        raise AssertionError(f"Missing spin-up evidence fields: {missing}")
+    arrays={name:np.asarray(data[name],dtype=float) for name in needed}
+    t,xi=arrays["time"],arrays["xi"]
+    h,u=arrays["h"],arrays["relative_u"]
+    if (t.ndim!=1 or xi.ndim!=1 or t.size<2 or xi.size<7
+            or h.shape!=(t.size,xi.size) or u.shape!=h.shape
+            or not np.all(np.diff(t)>0) or not np.all(np.diff(xi)>0)
+            or abs(t[0])>1e-12
+            or abs(xi[0]+cfg.length/2)>1e-10
+            or abs(xi[-1]-cfg.length/2)>1e-10):
+        raise AssertionError("Invalid spin-up native sampling grid/time histories")
+    for key,arr in arrays.items():
+        expected=(t.size,xi.size) if key in ("h","relative_u") else (
+            (xi.size,) if key=="xi" else (t.size,))
+        if arr.shape!=expected or not np.isfinite(arr).all():
+            raise AssertionError(f"Invalid shape/nonfinite spin-up field {key}: {arr.shape}")
+    if np.min(h)<=0:
+        raise AssertionError("Spin-up liquid depth is nonpositive")
+    if (np.max(np.abs(h[0]-cfg.mean_depth))>1e-8
+            or np.max(np.abs(u[0]))>1e-8
+            or abs(arrays["omega"][0])>1e-9
+            or abs(arrays["V"][0])>1e-9):
+        raise AssertionError("Spin-up must really start FLAT and at rest")
+    reference=np.array([
+        centrifugal_parabola(xi,cfg,w) for w in arrays["omega"]])
+    target=centrifugal_parabola(xi,cfg,cfg.spinup_target_spin)
+    actual_rms=np.sqrt(np.trapezoid((h-reference)**2,xi,axis=1)/cfg.length)
+    target_rms=np.sqrt(np.trapezoid((h-target[None,:])**2,xi,axis=1)/cfg.length)
+    speed_max=np.max(np.abs(u),axis=1)
+    def assert_match(label,stored,computed,rtol=1e-9,atol=1e-10):
+        if not np.allclose(stored,computed,rtol=rtol,atol=atol):
+            deviation=float(np.max(np.abs(stored-computed)))
+            raise AssertionError(
+                f"Spin-up {label} inconsistent with saved original data: "
+                f"max_abs={deviation:.8g}")
+    assert_match("current parabola RMS",arrays["spinup_profile_rms_current_parabola_m"],actual_rms)
+    assert_match("target parabola RMS",arrays["spinup_profile_rms_target_parabola_m"],target_rms)
+    assert_match("relative speed max",arrays["spinup_max_abs_relative_speed_mps"],speed_max)
+    command=np.array([commanded_spin(ti,cfg) for ti in t])
+    torque=np.array([applied_torque(ti,wi,cfg)
+                     for ti,wi in zip(t,arrays["omega"])])
+    assert_match("angular-speed command",arrays["spinup_command_omega"],command)
+    assert_match("physical external torque",arrays["spinup_torque_Nm"],torque)
+    assert_match("external power T*omega",arrays["input_power"],
+                 torque*arrays["omega"],rtol=1e-10,atol=1e-8)
+    work=cumtrapz(t,arrays["input_power"])
+    loss=cumtrapz(t,arrays["viscous_power"])
+    ledger=(arrays["energy"]-arrays["energy"][0]-work+loss)
+    assert_match("external work quadrature",arrays["input_work"],
+                 work,rtol=1e-10,atol=1e-8)
+    assert_match("dissipation quadrature",arrays["cumulative_viscous_loss"],
+                 loss,rtol=1e-10,atol=1e-8)
+    assert_match("energy ledger",arrays["energy_ledger"],
+                 ledger,rtol=1e-8,atol=1e-8)
+    mass=arrays["mass"]
+    mass_drift=float(np.max(np.abs(mass-mass[0]))/max(1.,abs(mass[0])))
+    wall_slip=float(max(np.max(np.abs(arrays["wall_u_left"])),
+                        np.max(np.abs(arrays["wall_u_right"]))))
+    if mass_drift>1e-8 or wall_slip>1e-8:
+        raise AssertionError(
+            f"Spin-up physical constraints failed: mass_rel={mass_drift}, "
+            f"wall_slip={wall_slip}")
+    if np.min(arrays["viscous_power"]) < -1e-9:
+        raise AssertionError("Negative viscous dissipation violates passivity")
+    # These are explicit diagnostic criteria, NOT conditions for a numerical
+    # run to have PASS status; reaching steady equilibrium may take much longer.
+    target_amp=float(np.sqrt(np.trapezoid(
+        (target-cfg.mean_depth)**2,xi)/cfg.length))
+    if target_amp<1e-15:
+        raise AssertionError("Degenerate target curvature")
+    rel_spin=float(abs(arrays["omega"][-1]-cfg.spinup_target_spin)/
+                   cfg.spinup_target_spin)
+    rel_shape=float(actual_rms[-1]/target_amp)
+    rel_target_shape=float(target_rms[-1]/target_amp)
+    rel_velocity=float(speed_max[-1]/
+                       (cfg.spinup_target_spin*cfg.length/2))
+    reached=bool(rel_spin<=0.01 and rel_shape<=0.05 and
+                 rel_target_shape<=0.05 and rel_velocity<=0.01)
+    return {
+        "status":"PASS_SPINUP_EVIDENCE_INTEGRITY",
+        "equilibrium_status":("NEAR_STEADY_PARABOLA" if reached
+                              else "NOT_YET_NEAR_STEADY_PARABOLA"),
+        "equilibrium_is_heuristic":True,
+        "max_relative_mass_drift":mass_drift,
+        "max_wall_relative_speed_mps":wall_slip,
+        "final_omega_radps":float(arrays["omega"][-1]),
+        "target_omega_radps":float(cfg.spinup_target_spin),
+        "final_command_omega_radps":float(command[-1]),
+        "final_profile_rms_current_parabola_m":float(actual_rms[-1]),
+        "final_profile_rms_target_parabola_m":float(target_rms[-1]),
+        "target_parabola_rms_amplitude_m":target_amp,
+        "final_normalized_profile_error":rel_shape,
+        "final_normalized_target_profile_error":rel_target_shape,
+        "final_normalized_omega_error":rel_spin,
+        "final_normalized_relative_velocity":rel_velocity,
+        "total_external_work_J":float(work[-1]),
+        "total_viscous_loss_J":float(loss[-1]),
+        "final_accepted_node_energy_ledger_defect_J":float(ledger[-1]),
+        "profile_norm_type":"sampled xi trapezoidal RMS; not FE-native",
+        "energy_ledger_type":"accepted-node trapezoidal; not PETSc TS stage",
+    }
+
+
 def check_saved_output(directory: Path, *, require_native_states: bool=True) -> None:
     """Check saved solver evidence without initializing SCRIMP/GetFEM/PETSc."""
     directory=Path(directory)
@@ -436,6 +559,19 @@ def check_saved_output(directory: Path, *, require_native_states: bool=True) -> 
                 wall=list(csv.DictReader(file))
             assert len(wall)==len(t), 'Missing saved GetFEM wall diagnostic rows'
             assert all(abs(float(item['t'])-tt)<1e-12 for item,tt in zip(wall,t))
+        cfg=Physics(**json.loads((sub/'parameters.json').read_text(encoding='utf-8')))
+        if cfg.spinup_target_spin is not None:
+            with np.load(sub/'fields.npz',allow_pickle=False) as archive:
+                observations={name:np.asarray(archive[name]).copy()
+                              for name in archive.files}
+            audit=verify_spinup_fields(observations,cfg)
+            print("SPINUP EVIDENCE:",sub,
+                  "integrity="+audit["status"],
+                  "equilibrium="+audit["equilibrium_status"],
+                  "omega="+f'{audit["final_omega_radps"]:.6g}',
+                  "RMS_m="+f'{audit["final_profile_rms_current_parabola_m"]:.6g}',
+                  "relative_u="+f'{audit["final_normalized_relative_velocity"]:.6g}',
+                  flush=True)
     print('PASS_SAVED_NATIVE_SOLUTIONS',str(directory),'cases=',len(locations))
 
 
