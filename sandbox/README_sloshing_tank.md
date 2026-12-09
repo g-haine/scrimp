@@ -1,3 +1,11 @@
+> **HISTORICAL PILOT, retained for traceability.** This README documents the
+> older one-dimensional `sandbox/sloshing_tank.py` (translation-only) model.
+> The **current translating + yawing fluid/tank research driver** is
+> [`sandbox/swe_moving_tank_scrimp.py`](swe_moving_tank_scrimp.py), documented in
+> [`README_swe_moving_tank.md`](README_swe_moving_tank.md).
+> Do not use the older pilot's numerical results or its incomplete wall closure
+> to characterize the current PFEM qualification.
+
 # Sloshing tank — independent research branch
 
 All research on the translating sloshing tank takes place **only** on
