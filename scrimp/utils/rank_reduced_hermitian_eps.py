@@ -222,6 +222,13 @@ def direct_eps_nullspaces(slepc, matrix, norm, cutoff, cap, keep):
                 eigenvalues.append(lam.real)
                 if abs(lam.real) >= threshold:
                     continue
+                # A tiny Ritz value alone is not a certified null mode.
+                # Require its *original Hermitian* residual below a
+                # fraction of the existing numerical-rank threshold.
+                if defect > threshold / 10.:
+                    raise UnsupportedDistributedRankReduction(
+                        f"Uncertified Hermitian EPS zero mode {i}: "
+                        f"defect={defect:.9g}, threshold={threshold:.9g}")
 
                 for previous in all_zero_modes:
                     overlap = float(abs(complex(x.dot(previous))))
@@ -251,14 +258,31 @@ def direct_eps_nullspaces(slepc, matrix, norm, cutoff, cap, keep):
             x.destroy()
 
         absolute = np.abs(np.asarray(eigenvalues, dtype=float))
-        _check_certificate(absolute, norm, cutoff, 2*cap)
+        if np.any((absolute >= threshold/10.) &
+                  (absolute <= threshold*10.)):
+            raise UnsupportedDistributedRankReduction(
+                f"Direct Hermitian EPS rank ambiguous near cutoff: "
+                f"threshold={threshold:.17g}, eigenvalues={eigenvalues}")
         num_zero = int(np.count_nonzero(absolute < threshold))
-        positive = [abs(value) for value in eigenvalues
+        if num_zero > 2*cap:
+            raise UnsupportedDistributedRankReduction(
+                f"Direct Hermitian EPS nullspace exceeds cap={cap}: "
+                f"zero_eigenmodes={num_zero}")
+        nonzero = [abs(value) for value in eigenvalues
+                   if abs(value) > 10. * threshold]
+        positive = [value for value in eigenvalues
                     if value > 10. * threshold]
         # An EPS target inside the gap is essential: otherwise modes
         # closest to the target may not include the full zero eigenspace.
-        gap = min(positive, default=0.)
-        if num_zero <= 2*cap and gap > 2. * shift and num_zero % 2 == 0:
+        # Check BOTH signs, since H(A) has +/- singular-value pairs.
+        gap = min(nonzero, default=0.)
+        gap_positive = min(positive, default=0.)
+        if (gap > 2. * shift and gap_positive > 2. * shift
+                and num_zero % 2 == 0):
+            # Now, and only now, is the positive spectral boundary
+            # resolved; requesting more when *all* Ritz values are zero
+            # is legitimate and must not invoke _check_certificate early.
+            _check_certificate(absolute, norm, cutoff, 2*cap)
             w, left_diag = _realify_null_basis(raw_left, "left", keep)
             v, right_diag = _realify_null_basis(raw_right, "right", keep)
             k = num_zero // 2
