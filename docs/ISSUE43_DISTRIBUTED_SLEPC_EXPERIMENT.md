@@ -409,3 +409,39 @@ MPI=2/4 physical experiments if this first gate fails. Do not interpret
 the synthetic qualification as general nullspace completeness or full #43
 acceptance. Keep the experimental backend off by default; no master merge,
 release or automatic GitHub CI.
+
+## 9 December 2026 — first physical 658-DOF MPI=1 SVD failure
+
+The native inviscid tank BDF run with
+`SCRIMP_DAE_RANK_REDUCED_DISTRIBUTED=1`, mesh size 0.025,
+Q9, dt=0.0005, final time 0.002, MPI=1 **failed before the reduced
+KKT could be assembled**. Its report records:
+
+```text
+UnsupportedDistributedRankReduction:
+SLEPc scrimp_dae_rank_right_: only 14 of 9 smallest triplets converged
+```
+
+This error text was misleading: `getConverged()` returned **14**
+(`nsv=9`), so the refusal was caused by the separate
+`getConvergedReason() <= 0` gate (unless the SLEPc API returns an
+unexpected status); the original error did not expose the actual
+reason code, iterations, or singular spectrum. Synthetic MPI 1/2/4
+qualification does not settle this larger physical SVD convergence.
+
+A fail-closed diagnostic revision reports `reason`, `iterations`,
+`converged`, `requested`, and the first `min(nconv,2*nsv)` **actual
+computed singular values**. It does **not** accept nonpositive
+SLEPc reasons, relax nullity/rank cutoffs, or change the full physical
+residual acceptance. A source-only regression reproduces the anomalous
+`nconv=14, nsv=9, reason=-1` situation, including a positive
+candidate at the last available position.
+
+**Next gate:** synchronize `research/sloshing-tank`, run the
+offline test suite, then rerun the identical physical MPI=1
+configuration in a **fresh output directory** with complete stdout.
+Stop at first native failure. Do not start physical MPI=2/4 or alter
+SLEPc iteration limits, target shifts or eigenvalue filters before
+inspecting the actual convergence reason and spectrum. The larger
+problem may require a qualified spectral strategy for interior
+singular values rather than simply a larger `max_it`.
