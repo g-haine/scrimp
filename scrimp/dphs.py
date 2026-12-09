@@ -412,6 +412,10 @@ class DPHS:
         #: True-residual diagnostic for the optional algebraic DAE
         #: initializer. Reset for each solve; None for legacy modes.
         self.initialization_report = None
+        # Research opt-in: refine the FIRST physical time window using
+        # native PETSc BDF steps, leaving the following BDF2 path intact.
+        self._bdf_startup_substeps = 1
+        self.last_bdf_startup_report = None
         #: Clear and init `time_scheme` member, which embed PETSc TS options database
         self.get_cleared_TS_options()
         #: The dict of `states`, store many infos for display()
@@ -2781,6 +2785,13 @@ class DPHS:
         # explicitly requested a particular strategy. Moreover,
         # _solve_impl() re-enters this method with zero kwargs.
         explicitly_selected_initializer = "init_step_ts_type" in kwargs
+        # This is a SCRIMP-level research option, NOT a PETSc option.
+        # Keep it out of PETSc.Options() to prevent ignored option noise.
+        startup_substeps = kwargs.pop("bdf_startup_substeps", None)
+        if startup_substeps is not None:
+            if type(startup_substeps) is not int or startup_substeps not in (1, 2, 4):
+                raise ValueError("bdf_startup_substeps must be 1, 2 or 4")
+            self._bdf_startup_substeps = startup_substeps
         for key, value in kwargs.items():
             self.time_scheme[key] = value
 
@@ -3232,6 +3243,55 @@ class DPHS:
         _set_main_ts_default_exact_final_time(TS)
         TS.setFromOptions()
         self.exclude_algebraic_var_from_lte(TS)
+        # Native BDF2 starts via PETSc TSBDF_Restart: internally a
+        # half-step BDF1 followed by an order-2 end step. The opt-in
+        # variant below makes that FIRST physical dt interval finer,
+        # without seeding/replacing PETSc's private multistep history.
+        # Use the PUBLIC TS.setPostStep() and TS.setTimeStep() hooks;
+        # never modify a computed accepted Vec or force TSRestartStep().
+        startup_substeps = self._bdf_startup_substeps
+        self.last_bdf_startup_report = {
+            "mode": "native_bdf2_default" if startup_substeps == 1
+                    else "native_bdf2_refined_first_interval",
+            "substeps": startup_substeps,
+            "original_dt": float(self.time_scheme["dt"]),
+        }
+        if startup_substeps > 1:
+            if TS.getType().lower() != "bdf":
+                raise ValueError("bdf_startup_substeps>1 requires TS type bdf")
+            adapt = self.time_scheme.getString("ts_adapt_type", "").lower()
+            if adapt != "none":
+                raise ValueError(
+                    "bdf_startup_substeps>1 requires fixed-step ts_adapt_type=none")
+            t0 = float(self.time_scheme["t_0"])
+            dt_base = float(self.time_scheme["dt"])
+            tf = float(self.time_scheme["t_f"])
+            if tf < t0 + dt_base - 1e-12 * max(1., abs(t0), abs(tf)):
+                raise ValueError("Refined BDF startup requires final_time >= t0 + dt")
+            refined_dt = dt_base / startup_substeps
+            TS.setTimeStep(refined_dt)
+            self.last_bdf_startup_report["refined_dt"] = refined_dt
+            self.last_bdf_startup_report["restored"] = False
+            def restore_bdf_dt_after_first_interval(ts):
+                # Called after an accepted TS step, before the next one.
+                # PETSc retains the genuine solutions at all substeps.
+                if (int(ts.getStepNumber()) == startup_substeps):
+                    reached = float(ts.getTime())
+                    if abs(reached - (t0 + dt_base)) > 1e-11 * max(1., abs(reached)):
+                        raise RuntimeError(
+                            "Native BDF startup did not reach first full dt: "
+                            f"reached {reached:.17g}, expected {t0 + dt_base:.17g}")
+                    ts.setTimeStep(dt_base)
+                    self.last_bdf_startup_report["restored"] = True
+                    self.last_bdf_startup_report["first_interval_end"] = reached
+                    if rank == 0:
+                        print(
+                            "TANK_BDF_STARTUP "
+                            f"substeps={startup_substeps} "
+                            f"refined_dt={refined_dt:.9g} "
+                            f"restored_dt={dt_base:.9g} "
+                            f"t={reached:.9g}",flush=True)
+            TS.setPostStep(restore_bdf_dt_after_first_interval)
         InitVec = self.tangent_stiffness.createVecRight()
         InitVec.zeroEntries()
         # PETSc ownership ranges use GLOBAL indices. setValuesLocal
@@ -3346,6 +3406,10 @@ class DPHS:
         self.last_ts_steps = int(TS.getStepNumber())
         self.last_ts_rejections = int(TS.getStepRejections())
         self.last_ts_snes_failures = int(TS.getSNESFailures())
+        if (startup_substeps > 1
+            and not self.last_bdf_startup_report["restored"]):
+            raise RuntimeError(
+                "Refined BDF startup ended without restoring original dt")
 
         # The monitor normally saves at dt_save intervals. A TS ending
         # exactly at t_f may skip the last accepted step if its advance
