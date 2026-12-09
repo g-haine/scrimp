@@ -2,6 +2,7 @@
 # Copyright (C) 2015-2026 ISAE-SUPAERO -- GNU GPLv3
 """Offline regression for full FE-state parity of issue #43 physical MPI runs."""
 import ast
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -19,6 +20,19 @@ for node in tree.body:
         exec(compile(ast.Module(body=[node], type_ignores=[]),
                      str(SOURCE), "exec"), env)
 CHECK = env["check_accepted_state_parity"]
+
+
+DRIVER = (Path(__file__).resolve().parents[1]
+          / "sandbox/swe_moving_tank_scrimp.py")
+driver_text = DRIVER.read_text(encoding="utf-8")
+driver_tree = ast.parse(driver_text)
+save_env = {"np": np, "Path": Path}
+for node in driver_tree.body:
+    if (isinstance(node, ast.FunctionDef)
+            and node.name == "save_native_states"):
+        exec(compile(ast.Module(body=[node], type_ignores=[]),
+                     str(DRIVER), "exec"), save_env)
+SAVE = save_env["save_native_states"]
 
 
 class PhysicalMPIStateParity(unittest.TestCase):
@@ -65,6 +79,54 @@ class PhysicalMPIStateParity(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "shape/time/finite invalid"):
             CHECK(times, self.z, self.t, self.z)
 
+
+
+class NativeStateArchiveReuse(unittest.TestCase):
+    def setUp(self):
+        self.times = np.array([0., .0005, .001], dtype=float)
+        self.states = np.array([[1., 2.], [1.5, 2.], [2., 2.]], dtype=float)
+
+    def test_driver_writer_has_original_native_state_schema(self):
+        with tempfile.TemporaryDirectory() as d:
+            output = Path(d) / "native_states.npz"
+            self.assertEqual(SAVE(output, self.times, self.states), output)
+            with np.load(output, allow_pickle=False) as archive:
+                self.assertEqual(set(archive.files), {"time", "z"})
+                np.testing.assert_array_equal(archive["time"], self.times)
+                np.testing.assert_array_equal(archive["z"], self.states)
+
+    def test_driver_writer_accepts_original_state_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            output = Path(d) / "native_states.npz"
+            SAVE(output, self.times, [s.copy() for s in self.states])
+            with np.load(output, allow_pickle=False) as archive:
+                np.testing.assert_array_equal(archive["z"], self.states)
+
+    def test_driver_writer_refuses_overwrite(self):
+        with tempfile.TemporaryDirectory() as d:
+            output = Path(d) / "native_states.npz"
+            SAVE(output, self.times, self.states)
+            with self.assertRaises(FileExistsError):
+                SAVE(output, self.times, self.states)
+
+    def test_driver_writer_rejects_bad_trajectories(self):
+        with tempfile.TemporaryDirectory() as d:
+            output = Path(d) / "native_states.npz"
+            invalid = (
+                (self.times, self.states[:-1]),
+                (self.times[::-1], self.states),
+                (self.times, np.full_like(self.states, np.nan)),
+            )
+            for t, z in invalid:
+                with self.subTest(t=t, z=z):
+                    with self.assertRaises(ValueError):
+                        SAVE(output, t, z)
+            self.assertFalse(output.exists())
+
+    def test_probe_reuses_existing_driver_writer(self):
+        self.assertIn('save_native_states(root/"native_states.npz"', text)
+        self.assertNotIn("np.savez_compressed(", text)
+        self.assertIn("save_native_states(folder/'native_states.npz'", driver_text)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
