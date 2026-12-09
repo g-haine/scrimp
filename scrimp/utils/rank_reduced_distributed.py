@@ -321,6 +321,27 @@ def _certify_null_bases(jaa, w, v, atol):
     return defects
 
 
+def _certify_real_nullspaces(jaa, sv, st, vv, ww, norm, cutoff, cap, keep):
+    """Validate SLEPc spectral gaps, then certify independent real kernels.
+
+    CYCLIC may overcount zero triplets differently for Jaa and Jaa.T.
+    Only the realified, operator-certified left/right dimensions must agree.
+    """
+    kv, threshold = _check_certificate(sv, norm, cutoff, cap)
+    kw, _ = _check_certificate(st, norm, cutoff, cap)
+    raw_v = [vv[i] for i, value in enumerate(sv) if value < threshold]
+    raw_w = [ww[i] for i, value in enumerate(st) if value < threshold]
+    w, left_diag = _realify_null_basis(raw_w, 'left', keep)
+    v, right_diag = _realify_null_basis(raw_v, 'right', keep)
+    if len(v) != len(w):
+        raise UnsupportedDistributedRankReduction(
+            "Independent real left/right kernel dimensions differ: "
+            f"right={len(v)}, left={len(w)}, "
+            f"raw CYCLIC zero counts: {kv}/{kw}")
+    defects = _certify_null_bases(jaa, w, v, 1e-9 * max(1., norm))
+    return w, v, left_diag, right_diag, defects
+
+
 def _native_b_alg(aa, augmented_rhs, n, na):
     """Distribute the native differentiated algebraic RHS to aa row layout."""
     b = aa.createVecLeft()
@@ -563,28 +584,8 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
             # distributed PETSc vectors from the first SVD.
             keep.extend(vv)
             keep.extend(ww)
-        kv,_=_check_certificate(sv,norm,cutoff,cap)
-        kw,_=_check_certificate(st,norm,cutoff,cap)
-        # CYCLIC can report different counts of redundant complex zero modes
-        # for Jaa and its transpose. Compare real independent bases below.
-        raw_v=[vv[i] for i,value in enumerate(sv) if value<threshold]
-        raw_w=[ww[i] for i,value in enumerate(st) if value<threshold]
-        # SLEPc CYCLIC can return COMPLEX nullspace vectors for a real
-        # operator. Their arbitrary phases/mixing must not make the real
-        # physical DAE's KKT complex. Realify left/right bases separately;
-        # this also reorthogonalizes repeated zero singular subspaces.
-        w,left_orthogonalization=_realify_null_basis(raw_w, 'left', keep)
-        v,right_orthogonalization=_realify_null_basis(raw_v, 'right', keep)
-        if len(v) != len(w):
-            raise UnsupportedDistributedRankReduction(
-                f"Independent real left/right kernel dimensions differ: "
-                f"right={len(v)}, left={len(w)}, "
-                f"raw CYCLIC zero counts: {kv}/{kw}")
-        # CYCLIC's 2*k zero eigenvectors may generate duplicated zero
-        # triplets. The real Gram rank, not their raw count, determines
-        # the size of the reduced KKT. Every resulting direction still
-        # faces native left/right operator and full-KKT certificates.
-        null_defects=_certify_null_bases(aa,w,v,1e-9*max(1.,norm))
+        w,v,left_orthogonalization,right_orthogonalization,null_defects = (
+            _certify_real_nullspaces(aa,sv,st,vv,ww,norm,cutoff,cap,keep))
         b_alg=_native_b_alg(aa,augmented_rhs,n,len(a))
         keep.append(b_alg)
         reduced,rhs=_form_reduced_kkt(
