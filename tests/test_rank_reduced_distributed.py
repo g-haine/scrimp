@@ -608,7 +608,11 @@ def native_smoke():
             assert ans.report['reduced_size']==n-na+expected_k
             assert not ans.report['mpi_qualified']
             if MPI.COMM_WORLD.rank==0:
-                print(f'PASS_ISSUE43_DISTRIBUTED_SLEPC {label}: MPI={MPI.COMM_WORLD.size} '
+                engine=ans.report.get('spectral_engine','svd')
+                if engine not in ('svd','eps'):
+                    raise AssertionError(f'Unexpected spectral engine {engine}')
+                print(f'PASS_ISSUE43_DISTRIBUTED_{engine.upper()} '
+                      f'{label}: MPI={MPI.COMM_WORLD.size} '
                       f'nullity={expected_k} reduced={ans.report["reduced_size"]} '
                       f'original_KKT_residual={norm:.9e}',flush=True)
         finally:
