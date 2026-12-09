@@ -2075,63 +2075,157 @@ def save_native_states(path: Path, times, states) -> Path:
     return path
 
 
-def run_native_case(*, cfg, args, folder, viscosity_form):
-    """Exactly one native coupled fluid/rigid-tank simulation.
 
-    Saves native PETSc state coefficients, numerical CSV/NPZ outputs,
-    and GetFEM-native wall and energy diagnostics. Figures are separate. The numerical equations are identical to the earlier
-    qualified direct/port forms. No physical tank/bending beam is presumed.
+def mpi_root_action(mpi, label, action):
+    """Only MPI rank zero may perform shared filesystem operations."""
+    value = None
+    failure = None
+    if mpi.Get_rank() == 0:
+        try:
+            value = action()
+        except BaseException as exc:
+            failure = f"{type(exc).__name__}: {exc}"
+    failure = mpi.bcast(failure, root=0)
+    if failure is not None:
+        raise RuntimeError(f"{label} failed on MPI rank 0: {failure}")
+    return value
+
+
+def mpi_collective_action(mpi, label, action):
+    """Run on all ranks and surface local Python failures on every rank.
+
+    This cannot recover from an error *inside* a hung PETSc collective.
     """
-    viscosity_form=canonical_viscosity_form(viscosity_form)
-    folder.mkdir(parents=True,exist_ok=False)
-    sys = create_scrimp_system(cfg,mesh_size=args.mesh_size,
-        final_time=args.final_time,dt=args.dt,equilibrium=args.equilibrium,
-        output=folder,scheme=args.scheme,algebraic_init=not args.pseudo_init,
-        degree_h=args.degree_h,degree_u=args.degree_u,
-        quadrature_order=args.quadrature_order,viscosity_form=viscosity_form,
-        bdf_startup_substeps=args.bdf_startup_substeps)
-    sys.solve()
-    init=getattr(sys,'initialization_report',None)
-    if not args.pseudo_init and (not isinstance(init,dict) or init.get('status')!='PASS'
-        or not init.get('differential_initial_exact',False)):
-        raise RuntimeError(f'Native algebraic initialization not qualified: {init}')
-    if int(getattr(sys,'last_ts_converged_reason',1))<=0:
-        raise RuntimeError('PETSc time solver did not converge')
-    times=real_vec(sys.solution['t'],'accepted times')
-    states=[real_vec(z,'accepted state') for z in sys.solution['z']]
-    if not len(times)==len(states) or len(times)<2 or np.any(np.diff(times)<=0):
-        raise RuntimeError('Saved PETSc times/states are inconsistent')
-    if not np.isclose(times[-1],args.final_time,rtol=0,atol=max(1e-10,args.dt*1e-6)):
-        raise RuntimeError(f'Final time does not match request: {times[-1]}')
-    # Exact accepted PETSc state vectors, not only sampled plotting profiles.
-    # Raw state vectors can be used to reproduce/analyse FE states later with
-    # the matching model/mesh, whereas fields.npz is visualization-only.
-    save_native_states(folder/'native_states.npz', times, states)
-    data=sample_solution(sys,cfg,args.points,weak_eh_audit=args.weak_eh_audit)
-    export_report(data,cfg,folder,equilibrium=args.equilibrium,
-        numerical_config={
-            'scheme':args.scheme,'viscosity_form':viscosity_form,
-            'mesh_size_m':args.mesh_size,'dt_s':args.dt,
-            'bdf_startup_substeps':args.bdf_startup_substeps,
-            'final_time_s':args.final_time,'degree_h':args.degree_h,
-            'degree_u':args.degree_u,'quadrature_order_1d':args.quadrature_order,
-            'physics_preset':args.physics_preset,'mpi_ranks':'see solver log',
-            'diagnostics':{'saved_node_energy':'trapezoid, NOT native TS stages',
-                           'hydrostatic_wall_load':'not validated',
-                           'beam_coupling':'not implemented'},
-        })
-    rows=None
+    value = None
+    failure = None
+    try:
+        value = action()
+    except BaseException as exc:
+        failure = f"{type(exc).__name__}: {exc}"
+    failures = mpi.allgather(failure)
+    if any(item is not None for item in failures):
+        details = "; ".join(f"rank {i}: {item}" for i, item in enumerate(failures)
+                            if item is not None)
+        raise RuntimeError(f"{label} failed: {details}")
+    return value
+
+
+def certify_mpi_native_states(mpi, times, states, global_dofs):
+    """Check all ranks hold the same FULL saved FE trajectory.
+
+    DPHS.monitor() uses PETSc Scatter.toAll to populate GlobalVec,
+    whose entire coefficients are copied to solution['z'] on each rank.
+    """
+    def local_certificate():
+        t = real_vec(times, 'accepted times')
+        z = [real_vec(state, 'accepted global FE state') for state in states]
+        ndof = int(global_dofs)
+        if (ndof < 1 or len(t) != len(z) or len(t) < 2 or
+                not np.all(np.diff(t) > 0) or
+                any(state.size != ndof for state in z)):
+            raise ValueError('Saved PETSc states are not full consistent global FE vectors')
+        digest = hashlib.sha256()
+        digest.update(np.asarray(t, dtype='<f8').tobytes())
+        for state in z:
+            digest.update(np.asarray(state, dtype='<f8').tobytes())
+        return t, z, (len(t), ndof, digest.hexdigest())
+    t, z, certificate = mpi_collective_action(
+        mpi, 'native FE trajectory shape/finite validation', local_certificate)
+    all_certificates = mpi.allgather(certificate)
+    if any(item != certificate for item in all_certificates):
+        raise RuntimeError('MPI ranks disagree on accepted times or full FE coefficients; '
+                           'refusing to archive a partial/divergent trajectory')
+    return t, z
+
+
+def run_native_case(*, cfg, args, folder, viscosity_form, mpi):
+    """PETSc/GetFEM on all ranks; rank zero only owns output files."""
+    viscosity_form = canonical_viscosity_form(viscosity_form)
+    mpi_root_action(mpi, f'create native output directory {folder}',
+                    lambda: folder.mkdir(parents=True, exist_ok=False))
+
+    def build():
+        return create_scrimp_system(
+            cfg, mesh_size=args.mesh_size, final_time=args.final_time,
+            dt=args.dt, equilibrium=args.equilibrium, output=folder,
+            scheme=args.scheme, algebraic_init=not args.pseudo_init,
+            degree_h=args.degree_h, degree_u=args.degree_u,
+            quadrature_order=args.quadrature_order,
+            viscosity_form=viscosity_form,
+            bdf_startup_substeps=args.bdf_startup_substeps)
+    sys = mpi_collective_action(mpi, 'build SCRIMP GetFEM system', build)
+    mpi_collective_action(mpi, 'PETSc/SLEPc native solve', sys.solve)
+
+    def verify_solution():
+        init = getattr(sys, 'initialization_report', None)
+        if not args.pseudo_init and (
+                not isinstance(init, dict) or init.get('status') != 'PASS'
+                or not init.get('differential_initial_exact', False)):
+            raise RuntimeError(f'Native algebraic initialization not qualified: {init}')
+        if int(getattr(sys, 'last_ts_converged_reason', 1)) <= 0:
+            raise RuntimeError('PETSc time solver did not converge')
+        times = real_vec(sys.solution['t'], 'accepted times')
+        states = [real_vec(z, 'accepted state') for z in sys.solution['z']]
+        if (len(times) != len(states) or len(times) < 2 or
+                np.any(np.diff(times) <= 0)):
+            raise RuntimeError('Saved PETSc times/states are inconsistent')
+        if not np.isclose(times[-1], args.final_time, rtol=0,
+                          atol=max(1e-10, args.dt*1e-6)):
+            raise RuntimeError(f'Final time does not match request: {times[-1]}')
+        return init, times, states
+
+    init, times, states = mpi_collective_action(
+        mpi, 'verify native DAE initialization and accepted states', verify_solution)
+    times, states = certify_mpi_native_states(
+        mpi, times, states, sys.gf_model.nbdof())
+
+    # Native GetFEM quadratures may be collective: NEVER run only on rank 0.
+    data = mpi_collective_action(
+        mpi, 'sample native GetFEM solution',
+        lambda: sample_solution(sys, cfg, args.points,
+                                weak_eh_audit=args.weak_eh_audit))
+    rows = None
     if args.wall_audit or args.compare_viscosity_forms:
-        rows=native_energy_and_walls(sys,cfg,times,states,
-            degree_h=args.degree_h,degree_u=args.degree_u,
-            is_port=(viscosity_form=='resistive_port'),scheme=args.scheme)
-        write_csv(folder/'wall_energy_native.csv',rows)
-        (folder/'wall_energy_summary.json').write_text(
-            json.dumps(summarise_series(rows),indent=2)+'\n',encoding='utf-8')
-    return {'system':sys,'times':times,'states':states,'data':data,'rows':rows,
-            'initializer':init or {'status':'PSEUDO_UNQUALIFIED'},
-            'viscosity_form':viscosity_form,
-            'bdf_startup':sys.last_bdf_startup_report}
+        rows = mpi_collective_action(
+            mpi, 'assemble native GetFEM wall/energy diagnostics',
+            lambda: native_energy_and_walls(
+                sys, cfg, times, states, degree_h=args.degree_h,
+                degree_u=args.degree_u,
+                is_port=(viscosity_form == 'resistive_port'),
+                scheme=args.scheme))
+
+    def write_native_files():
+        # Full certified states, NOT rank-local z.getArray() from PETSc TS.
+        save_native_states(folder/'native_states.npz', times, states)
+        export_report(data, cfg, folder, equilibrium=args.equilibrium,
+                      numerical_config={
+                          'scheme': args.scheme, 'viscosity_form': viscosity_form,
+                          'mesh_size_m': args.mesh_size, 'dt_s': args.dt,
+                          'bdf_startup_substeps': args.bdf_startup_substeps,
+                          'final_time_s': args.final_time,
+                          'degree_h': args.degree_h, 'degree_u': args.degree_u,
+                          'quadrature_order_1d': args.quadrature_order,
+                          'physics_preset': args.physics_preset,
+                          'mpi_ranks': mpi.Get_size(),
+                          'mpi_full_state_certified': True,
+                          'diagnostics': {
+                              'saved_node_energy': 'trapezoid, NOT native TS stages',
+                              'hydrostatic_wall_load': 'not validated',
+                              'beam_coupling': 'not implemented'},
+                      })
+        if rows is not None:
+            write_csv(folder/'wall_energy_native.csv', rows)
+            (folder/'wall_energy_summary.json').write_text(
+                json.dumps(summarise_series(rows), indent=2)+'\\n',
+                encoding='utf-8')
+
+    mpi_root_action(mpi, 'write certified native FE trajectory and diagnostics',
+                    write_native_files)
+    return {'system': sys, 'times': times, 'states': states,
+            'data': data, 'rows': rows,
+            'initializer': init or {'status': 'PSEUDO_UNQUALIFIED'},
+            'viscosity_form': viscosity_form,
+            'bdf_startup': sys.last_bdf_startup_report}
 
 
 
@@ -2161,16 +2255,22 @@ def scientific_limitations(args):
 
 
 def run_unified(args):
-    import traceback
-    output=args.output_dir.resolve()
-    if output.exists():
-        if any(output.iterdir()) and not args.overwrite:
-            raise ValueError(f'Nonempty output directory refused: {output}. Choose a NEW directory.')
-        if args.overwrite:
-            # Explicit, and only after spelling out the intentional operation.
-            # Do not silently erase scientific evidence of earlier runs.
-            raise ValueError('--overwrite is disabled for this research campaign; choose a NEW --output-dir')
-    output.mkdir(parents=True,exist_ok=True)
+    """Collective native simulation, with rank-zero output ownership."""
+    from mpi4py import MPI
+    mpi = MPI.COMM_WORLD
+    rank = mpi.Get_rank()
+    output = args.output_dir.resolve()
+
+    def prepare_output():
+        if output.exists():
+            if any(output.iterdir()) and not args.overwrite:
+                raise ValueError(f'Nonempty output directory refused: {output}. Choose a NEW directory.')
+            if args.overwrite:
+                raise ValueError('--overwrite is disabled for this research campaign; '
+                                 'choose a NEW --output-dir')
+        output.mkdir(parents=True, exist_ok=True)
+
+    mpi_root_action(mpi, 'prepare unique output root', prepare_output)
     cfg=physical_configuration(args)
     result={'status':'INCOMPLETE_OR_FAILED','parameters':asdict(cfg),
             'configuration':{k:str(v) if isinstance(v,Path) else v for k,v in vars(args).items()},
@@ -2178,13 +2278,13 @@ def run_unified(args):
             'figures':[],'gifs':[],'warnings':[]}
     try:
         if args.compare_viscosity_forms:
-            print('=== INDEPENDENT NATIVE VISCOSITY REPRESENTATIONS: DIRECT / RESISTIVE PORT ===',flush=True)
+            if rank == 0: print('=== INDEPENDENT NATIVE VISCOSITY REPRESENTATIONS: DIRECT / RESISTIVE PORT ===',flush=True)
             if args.scheme=='theta_midpoint':
                 raise ValueError('Nonendpoint midpoint disallowed for resistive-port comparison: saved DAE endpoints can be invalid')
-            print('[1/2] Native direct viscosity',flush=True)
-            direct=run_native_case(cfg=cfg,args=args,folder=output/'direct',viscosity_form='direct')
-            print('[2/2] Native explicit resistive port f_r/e_r',flush=True)
-            resistive=run_native_case(cfg=cfg,args=args,folder=output/'resistive_port',viscosity_form='resistive_port')
+            if rank == 0: print('[1/2] Native direct viscosity',flush=True)
+            direct=run_native_case(cfg=cfg,args=args,mpi=mpi,folder=output/'direct',viscosity_form='direct')
+            if rank == 0: print('[2/2] Native explicit resistive port f_r/e_r',flush=True)
+            resistive=run_native_case(cfg=cfg,args=args,mpi=mpi,folder=output/'resistive_port',viscosity_form='resistive_port')
             if not np.allclose(direct['times'],resistive['times'],rtol=0,atol=1e-12):
                 raise RuntimeError('Native accepted times differ')
             # Reuse v0.1 and v0.2 parity gates without the AST clone.
@@ -2208,12 +2308,12 @@ def run_unified(args):
             # evidence, not an excuse to claim PETSc stage-power closure.
             for label,history_rows in (('direct',dr),('resistive_port',pr)):
                 diagnostic=summarise_series(history_rows)
-                if 'max_abs_BDF_candidate_power_residual_W' in diagnostic:
+                if rank == 0 and 'max_abs_BDF_candidate_power_residual_W' in diagnostic:
                     print(f"BDF CANDIDATE POWER ({label}): "
                           f"max residual={diagnostic['max_abs_BDF_candidate_power_residual_W']:.6g} W; "
                           f"after startup={diagnostic['max_abs_BDF_candidate_power_residual_after_startup_W']}; "
                           "NOT actual PETSc TS stage data",flush=True)
-                if 'max_abs_linear_weak_residual_after_start_Nm' in diagnostic:
+                if rank == 0 and 'max_abs_linear_weak_residual_after_start_Nm' in diagnostic:
                     print(f"WEAK MOMENT TESTS ({label}): "
                           f"phi=1 after startup={diagnostic['max_abs_constant_weak_residual_after_start_N']:.6g} N; "
                           f"phi=xi after startup={diagnostic['max_abs_linear_weak_residual_after_start_Nm']:.6g} N m; "
@@ -2223,8 +2323,8 @@ def run_unified(args):
             result['problems']=fail
             result['status']=VISCOUS_PARITY_PASS if not fail else 'FAIL_NUMERICAL_GATES'
         else:
-            print(f'=== SINGLE NATIVE {args.viscosity_form.upper()} RUN ===',flush=True)
-            solo=run_native_case(cfg=cfg,args=args,folder=output/'native',viscosity_form=args.viscosity_form)
+            if rank == 0: print(f'=== SINGLE NATIVE {args.viscosity_form.upper()} RUN ===',flush=True)
+            solo=run_native_case(cfg=cfg,args=args,mpi=mpi,folder=output/'native',viscosity_form=args.viscosity_form)
             result['native']={'initializer':solo['initializer'],
                               'states':len(solo['times']),
                               'bdf_startup':solo['bdf_startup'],
@@ -2233,19 +2333,29 @@ def run_unified(args):
     except BaseException as ex:
         result['failure']={'type':type(ex).__name__,'message':str(ex),
                            'traceback':traceback.format_exc()}
-        print('UNIFIED SCRIMP ERROR:',type(ex).__name__,str(ex),flush=True)
-    (output/'report.json').write_text(json.dumps(result,indent=2,default=str)+'\n',encoding='utf-8')
-    print('UNIFIED STATUS:',result['status'],flush=True)
-    print('Numerical report:',output/'report.json',flush=True)
-    print('Render figures/GIFs separately: python sandbox/swe_moving_tank_media.py --output-dir',output,flush=True)
-    if result['warnings']:
-        print('Visualization warnings:',result['warnings'],flush=True)
-    if result['status'].startswith('PASS_'):
-        print('NOTE: complete wall force and PETSc TS-stage energy remain OPEN.',flush=True)
-    return 0 if result['status'].startswith('PASS_') else 2
+        if rank == 0: print('UNIFIED SCRIMP ERROR:',type(ex).__name__,str(ex),flush=True)
+    # A PASS cannot be reported if a different rank failed.
+    statuses = mpi.allgather(result['status'])
+    if any(status != statuses[0] for status in statuses):
+        result['status'] = 'INCOMPLETE_OR_FAILED'
+        result['failure'] = {'type': 'MPIInconsistentStatus', 'ranks': statuses}
 
+    def write_final_report():
+        (output/'report.json').write_text(
+            json.dumps(result, indent=2, default=str)+'\\n', encoding='utf-8')
+        print('UNIFIED STATUS:', result['status'], flush=True)
+        print('Numerical report:', output/'report.json', flush=True)
+        print('Render figures/GIFs separately: python sandbox/swe_moving_tank_media.py --output-dir',
+              output, flush=True)
+        if result['warnings']:
+            print('Visualization warnings:', result['warnings'], flush=True)
+        if result['status'].startswith('PASS_'):
+            print('NOTE: complete wall force and PETSc TS-stage energy remain OPEN.',
+                  flush=True)
+        return 0 if result['status'].startswith('PASS_') else 2
 
-
+    rc = mpi_root_action(mpi, 'write final native run report', write_final_report)
+    return mpi.bcast(rc, root=0)
 
 # ============================================================================
 # 10. THREE-LEVEL TEMPORAL REFINEMENT (numerical evidence only)
@@ -2617,6 +2727,10 @@ def main(argv: list[str]|None=None) -> int:
         if args.bdf_startup_substeps>1 and args.scheme!='bdf':
             raise ValueError('--bdf-startup-substeps>1 requires --scheme bdf')
         if args.time_study:
+            from mpi4py import MPI
+            if MPI.COMM_WORLD.Get_size() != 1:
+                raise ValueError('--time-study launches serial child processes; '
+                                 'do not run it under mpiexec -n 2/4')
             if args.scheme!='bdf' or args.pseudo_init:
                 raise ValueError('--time-study requires native BDF and algebraic initialization')
             temporal_study_steps(args.final_time,args.dt)

@@ -1222,3 +1222,25 @@ new output from the physical refined-mesh solve
 has yet been qualified. There is NO need to
 recompute or mutate previous h=.1 archives.
 No master, release, or GitHub Actions changes.
+
+## 9 Dec 2026 — MPI-safe outputs (source-only, native qualification pending)
+
+The research driver now creates output directories and writes every shared
+CSV, JSON, TXT, NPZ and final report **only on MPI rank 0**. All ranks
+continue executing the same PETSc solve and GetFEM spatial diagnostics.
+Rank-0 filesystem errors are broadcast; no concurrent `mkdir` or
+`np.savez` writers. An `mpiexec -n 2/4 --time-study` invocation is
+explicitly rejected (time-study launches its own serial subprocesses).
+
+SCRIMP's DPHS.monitor() uses PETSc Scatter.toAll and a full sequential
+GlobalVec at every accepted step. Before saving, this driver verifies
+`gf_model.nbdof()` and checks SHA-256 digests of the **entire** accepted
+trajectory on each MPI rank. Divergence fails closed, not a local dump.
+Source-only regression: `python tests/test_swe_moving_tank_mpi_outputs.py`.
+
+**MPI2/MPI4 native qualification is still pending.** After the EPS-auto
+source tests, run short h=.05 smoke simulations separately at MPI1/2/4,
+each with a distinct directory, inspect EPS/KKT/algebraic certificates,
+independent check-output results, and physical-output parity, before
+the 8-s refinement. No historical archives, physical laws, release,
+master or GitHub Actions are altered by this change.
