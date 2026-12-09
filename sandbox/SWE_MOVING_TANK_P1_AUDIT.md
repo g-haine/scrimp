@@ -165,3 +165,56 @@ for **P1-A plus P1-B**, limited to the tested serial reference.
 must be tested inside the user's Docker with a new direct/PFEM BDF pilot.
 Do not declare P1-C native-qualified until it matches the P1-B numerical
 golden outputs. The mock-model test is only a structural safeguard.
+
+## P1-C1 native qualification; P1-C2 boundary trace extraction (9 December 2026)
+
+### P1-C1 — native reference confirmed
+
+The user provided `p1c_qualification.zip` from the exact published P1-C1
+SHA-256 `042ece6c1217b3c5f36c9826c914a47c8acddebad2cf29538ad5286062740d5b`.
+Compared against the already-qualified `p1b_qualification.zip`:
+
+- **31/34 shared files are byte-identical**: both `fields.npz` series,
+  numerical CSV/JSON, 14 PNGs, and `index.html`.
+- The three expected differing files are `report.json` (only source SHA and
+  output directory) and the two SCRIMP runtime logs.
+- Both direct and PFEM runs report
+  `PASS_PFEM_DIRECT_PARITY_AND_WALL_DIAGNOSTICS`, with 21 saved states.
+  After BDF startup: constant weak residual maxima 2.7112029288e-10 N
+  (direct) / 2.9297864135e-10 N (PFEM); linear weak residual maxima
+  1.0512923865e-11 / 1.1441292358e-11 N m. Energy-ledger and
+  reconstructed-power diagnostics agree exactly with P1-B.
+
+**P1-C1 is now native-qualified for the fixed 20-step BDF reference.**
+
+### P1-C2 — isolate native boundary traces (offline only)
+
+The `append_native_wall_diagnostics()` helper is a literal extraction
+of the two-end one-sided FE trace loop and its signed multipliers,
+hydrostatic/viscous proxies, and relative boundary power accounting.
+The caller `native_energy_and_walls()` passes its current GetFEM model
+and explicitly time-matched saved coefficients. It retains the same
+state restoration, trace calls, region numbering, sign conventions,
+dictionary insertion order, and output schema. **No new physical
+wall reaction or flux boundary model has been introduced.**
+
+- Existing function AST changes: **only `native_energy_and_walls`**;
+  a single helper is added. `create_scrimp_system`, `evaluate_gate`,
+  the BDF-rate/energy reconstruction and the complete library remain untouched.
+- `py_compile` and `--self-test` PASS.
+- Mock GetFEM differential runs against the P1-C1 source give
+  **exact matching** native row keys and values for direct/PFEM and
+  BDF/CN (four state nodes per configuration; 34–69 diagnostics).
+- Replayed archived `weak_moments_v055` fields via both versions of
+  `export_report`: direct and PFEM CSV/JSON/NPZ/PNG/TXT files remain
+  byte-for-byte identical. The CLI options/descriptions are unchanged;
+  `argparse` wrapping differs only with the temporary source basename.
+- P1-C2 SHA-256:
+  `65be84675567b1845b2d8147bf3e9260cca9bd897951aa3719c7275f2e3bc104`
+  (Git blob `df6967339d0cd89f6f30454b82c23b18bbf7f631`).
+- **Native GetFEM/PETSc P1-C2: PENDING.** Repeat the fixed 20-step
+  direct/PFEM reference in a fresh output directory and compare
+  to `p1c_qualification.zip`; do not classify a mock test as a
+  solver qualification.
+
+No beam tasks are included in P1-C2.

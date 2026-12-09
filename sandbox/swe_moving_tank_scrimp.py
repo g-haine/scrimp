@@ -1457,6 +1457,51 @@ def saved_efforts_for_power(history, state_index):
     return eh, eu
 
 
+def append_native_wall_diagnostics(row, *, gf, im, model, mesh, afem, qfem, pfem, acoef, qcoef, cfg, degree_h, degree_u, V, theta, is_port) -> None:
+    """Append the two native boundary traces to ONE accepted-state row.
+
+    This is a pure source extraction (not a new physical wall-load model):
+    evaluate exactly the previous one-sided FE traces and GetFEM boundary
+    multipliers, preserve the original sign conventions and key ordering.
+    Caller must already have restored the SAME saved state in ``model``.
+    The axial end-face terms are NOT a full wetted-shell reaction.
+    """
+    for side,cell,n,region in [('L',(mesh[0],mesh[1]),-1,10),('R',(mesh[-2],mesh[-1]),1,11)]:
+        x0,x1=map(float,cell)
+        pos=0 if side=='L' else 1
+        al,ar,_,_=cell_traces(gf,afem,acoef,x0,x1,degree_h)
+        ql,qr,qlx,qrx=cell_traces(gf,qfem,qcoef,x0,x1,degree_u)
+        aa=[al,ar][pos]; q=[ql,qr][pos]; qx=[qlx,qrx][pos]
+        u=q/cfg.rho - V*np.cos(theta)
+        ux=qx/cfg.rho
+        stress=4*cfg.rho*cfg.nu*aa*ux
+        y=real_scalar(gf.asm('generic',im,0,'Y_'+side,region,model),'Y_'+side)
+        row.update({f'alpha_wall_{side}_m2':aa,f'u_wall_{side}_mps':u,
+                    f'u_x_wall_{side}_inv_s':ux,
+                    f'p_hydro_{side}_N':cfg.rho*cfg.gravity*aa**2/(2*cfg.width),
+                    f'Y_weak_{side}_N':y,
+                    f'tau_grad_{side}_N':stress,
+                    f'n_tau_grad_{side}_N':n*stress})
+        if is_port:
+            ecoef=real_vec(model.variable('e_r'),'e_r')
+            fcoef=real_vec(model.variable('f_r'),'f_r')
+            erl,err,_,_=cell_traces(gf,pfem,ecoef,x0,x1,degree_u-1)
+            frl,frr,_,_=cell_traces(gf,pfem,fcoef,x0,x1,degree_u-1)
+            er=[erl,err][pos]; fr=[frl,frr][pos]
+            row[f'e_r_wall_{side}_N']=er
+            row[f'f_r_wall_{side}_inv_s']=fr
+            row[f'Y_shift_if_flux_explicit_{side}_N']=y-n*er
+            row[f'e_r_vs_gradwall_{side}_N']=er-stress
+    row['F_hydro_on_tank_N']=row['p_hydro_R_N']-row['p_hydro_L_N']
+    row['F_hydro_on_fluid_N']=-row['F_hydro_on_tank_N']
+    row['Y_weak_sum_N']=row['Y_weak_L_N']+row['Y_weak_R_N']
+    row['P_Y_relative_W']=sum(row[f'Y_weak_{s}_N']*row[f'u_wall_{s}_mps'] for s in ('L','R'))
+    row['P_visc_grad_relative_W']=sum(row[f'n_tau_grad_{s}_N']*row[f'u_wall_{s}_mps'] for s in ('L','R'))
+    if is_port:
+        row['P_er_relative_W']=(-row['e_r_wall_L_N']*row['u_wall_L_mps']
+                                +row['e_r_wall_R_N']*row['u_wall_R_mps'])
+
+
 def native_fe_state_snapshot(model) -> dict[str, np.ndarray]:
     """Copy the ACTUAL accepted GetFEM coefficients and co-states.
 
@@ -1539,40 +1584,13 @@ def native_energy_and_walls(system, cfg, times, states, *, degree_h, degree_u, i
             row['P_diss_port_W']=volume('e_r*f_r')
             row['P_diss_constitutive_W']=volume('4*rho*nu*alpha_h*f_r*f_r')
             row['P_diss_weak_gradient_W']=volume('e_r*Grad(e_u)')
-        for side,cell,n,region in [('L',(mesh[0],mesh[1]),-1,10),('R',(mesh[-2],mesh[-1]),1,11)]:
-            x0,x1=map(float,cell)
-            pos=0 if side=='L' else 1
-            al,ar,_,_=cell_traces(gf,afem,acoef,x0,x1,degree_h)
-            ql,qr,qlx,qrx=cell_traces(gf,qfem,qcoef,x0,x1,degree_u)
-            aa=[al,ar][pos]; q=[ql,qr][pos]; qx=[qlx,qrx][pos]
-            u=q/cfg.rho - V*np.cos(theta)
-            ux=qx/cfg.rho
-            stress=4*cfg.rho*cfg.nu*aa*ux
-            y=real_scalar(gf.asm('generic',im,0,'Y_'+side,region,model),'Y_'+side)
-            row.update({f'alpha_wall_{side}_m2':aa,f'u_wall_{side}_mps':u,
-                        f'u_x_wall_{side}_inv_s':ux,
-                        f'p_hydro_{side}_N':cfg.rho*cfg.gravity*aa**2/(2*cfg.width),
-                        f'Y_weak_{side}_N':y,
-                        f'tau_grad_{side}_N':stress,
-                        f'n_tau_grad_{side}_N':n*stress})
-            if is_port:
-                ecoef=real_vec(model.variable('e_r'),'e_r')
-                fcoef=real_vec(model.variable('f_r'),'f_r')
-                erl,err,_,_=cell_traces(gf,pfem,ecoef,x0,x1,degree_u-1)
-                frl,frr,_,_=cell_traces(gf,pfem,fcoef,x0,x1,degree_u-1)
-                er=[erl,err][pos]; fr=[frl,frr][pos]
-                row[f'e_r_wall_{side}_N']=er
-                row[f'f_r_wall_{side}_inv_s']=fr
-                row[f'Y_shift_if_flux_explicit_{side}_N']=y-n*er
-                row[f'e_r_vs_gradwall_{side}_N']=er-stress
-        row['F_hydro_on_tank_N']=row['p_hydro_R_N']-row['p_hydro_L_N']
-        row['F_hydro_on_fluid_N']=-row['F_hydro_on_tank_N']
-        row['Y_weak_sum_N']=row['Y_weak_L_N']+row['Y_weak_R_N']
-        row['P_Y_relative_W']=sum(row[f'Y_weak_{s}_N']*row[f'u_wall_{s}_mps'] for s in ('L','R'))
-        row['P_visc_grad_relative_W']=sum(row[f'n_tau_grad_{s}_N']*row[f'u_wall_{s}_mps'] for s in ('L','R'))
-        if is_port:
-            row['P_er_relative_W']=(-row['e_r_wall_L_N']*row['u_wall_L_mps']
-                                    +row['e_r_wall_R_N']*row['u_wall_R_mps'])
+        append_native_wall_diagnostics(
+            row, gf=gf, im=im, model=model, mesh=mesh,
+            afem=afem, qfem=qfem, pfem=pfem,
+            acoef=acoef, qcoef=qcoef, cfg=cfg,
+            degree_h=degree_h, degree_u=degree_u,
+            V=V, theta=theta, is_port=is_port,
+        )
         out.append(row)
     # BDF2 candidate rates have meaning ONLY for BDF. For CN/Theta, do not
     # silently generate a mislabeled derivative from the saved nodes.

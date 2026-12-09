@@ -117,6 +117,21 @@ further restructuring of stateful routines.
 Current P1-C source SHA-256:
 `042ece6c1217b3c5f36c9826c914a47c8acddebad2cf29538ad5286062740d5b`.
 
+## P1-C native and offline status (9 December 2026)
+
+P1-C1 (**accepted FE snapshot and current-state integral extraction**) has
+now passed a fresh native direct/PFEM run. Its `p1c_qualification.zip`
+matches P1-B **byte-for-byte in 31 of 34 shared files**; only the two
+execution logs and source/path metadata in `report.json` differ.
+
+The next small P1-C2 change extracts the existing two-end GetFEM
+one-sided wall traces into `append_native_wall_diagnostics()`, preserving
+signs and row dictionary keys. Its offline self-tests and four mock
+direct/PFEM × BDF/CN comparisons PASS. The physical and numerical output
+equivalence remains a **pending native gate** for this particular commit.
+
+P1-C2 SHA-256: `65be84675567b1845b2d8147bf3e9260cca9bd897951aa3719c7275f2e3bc104`
+
 ## Next code step (P1)
 
 Audit and simplify the **single** canonical Python source, with no numerical
