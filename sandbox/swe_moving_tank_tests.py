@@ -279,6 +279,25 @@ def unified_self_test():
         pass
     else:
         raise AssertionError('Reject unsupported viscous representations')
+    # Existing recorded pfem/ directories must remain readable. New
+    # runs write resistive_port/, and an ambiguous mix fails closed.
+    import tempfile
+    with tempfile.TemporaryDirectory() as temporary_root:
+        archive_root=Path(temporary_root)
+        old=archive_root/'pfem'
+        new=archive_root/'resistive_port'
+        old.mkdir()
+        assert resistive_port_output_folder(archive_root)==old
+        old.rename(new)
+        assert resistive_port_output_folder(archive_root)==new
+        old.mkdir()
+        try:
+            resistive_port_output_folder(archive_root)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('Reject ambiguous dual-format archives')
+    print('[OK] PFEM terminology: canonical direct/resistive_port and historical archive compatibility')
     # Temporal study plan tests do not invoke the native solver.
     grid=temporal_study_steps(.04,.002)
     assert [n for _,_,n in grid]==[20,40,80]
