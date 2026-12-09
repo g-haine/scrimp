@@ -394,6 +394,7 @@ def render_html_overview(report: dict, graphics: list[str], gifs: list[str]) -> 
         "03_energy_and_mass.png":"Hamiltonian ledger and mass drift",
         "12_spinup_profiles_and_parabola.png":"Flat to parabolic free surface: calculated profiles versus theory",
         "13_spinup_physical_dashboard.png":"Spin-up controller, profile RMS, energy and velocity checks",
+        "17_spinup_angular_momentum_ledger.png":"Canonical angular momentum: actual change versus integrated torque minus effort",
         "14_spinup_towards_parabola.gif":"Actual accepted-state fluid profile approaching the predicted parabola",
         "15_spinup_direct_resistive_port_parity.png":"Equivalent viscous representations within PFEM during spin-up",
         "04_resistive_port_power.png":"Native dissipative power and explicit resistive-port identity",
@@ -1144,7 +1145,30 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
                  fontsize=14)
     second="13_spinup_physical_dashboard.png"
     fig.savefig(folder/second,dpi=160);plt.close(fig)
-    files=[first,second]
+    # Canonical global angular momentum must account for the angular
+    # co-energy term -e_theta. This is a TRAPEZOIDAL diagnostic, not a
+    # PETSc stage derivative or a spurious demand for exact conservation.
+    ptheta=np.asarray(data["Ptheta"],dtype=float)
+    etheta=np.asarray(data["theta_effort"],dtype=float)
+    applied=cumtrapz(t,torque-etheta)
+    momentum_change=ptheta-ptheta[0]
+    momentum_ledger=momentum_change-applied
+    fig,ax=plt.subplots(2,1,figsize=(11,8),sharex=True,
+                        constrained_layout=True)
+    ax[0].plot(t,momentum_change,label="Pθ(t) - Pθ(0), calculé")
+    ax[0].plot(t,applied,ls="--",
+               label="Intégrale du couple extérieur - eθ")
+    ax[0].set(ylabel="Moment cinétique [kg m²/s]",
+              title="Équation canonique de rotation")
+    ax[0].legend(fontsize=9)
+    ax[1].plot(t,momentum_ledger,label="Différence aux états acceptés")
+    ax[1].set(xlabel="Temps [s]",ylabel="Écart [kg m²/s]",
+              title="Défaut de quadrature temporelle, pas une force de paroi")
+    ax[1].legend(fontsize=9)
+    for axes in ax:axes.grid(alpha=.3)
+    momentum_figure="17_spinup_angular_momentum_ledger.png"
+    fig.savefig(folder/momentum_figure,dpi=160);plt.close(fig)
+    files=[first,second,momentum_figure]
     gifs=[]
     if not no_gifs:
         frames=np.unique(np.linspace(0,len(t)-1,
