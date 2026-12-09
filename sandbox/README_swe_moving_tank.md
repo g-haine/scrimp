@@ -902,3 +902,57 @@ normalised profile RMS, remaining relative fluid speed,
 external torque/work, dissipation and native wall/energy
 ledgers. The resulting 2-second run is a first evolution
 study, **not** pre-certified steady-state convergence.
+
+## 9 Dec 2026 — wall-pressure plotting correction (media only)
+
+The `T=2.0 s` spin-up's original
+`06_wall_terms_not_total_force.png` made the
+"Hydrostatic tank force (pressure expression)" curve
+appear absent. Direct inspection of the original
+`spinup_parabola_2s_20261209_213058.zip`
+`native/wall_energy_native.csv` shows it was a
+**physical signed cancellation**, not a missing force:
+
+- `p_hydro_L_N`: `11036.25` to `11214.285784456224 N`
+  (positive pressure-force magnitude on left wall).
+- `p_hydro_R_N`: the same values to within roundoff
+  (positive magnitude on right wall, **opposite normal**).
+- `F_hydro_on_tank_N = p_hydro_R_N - p_hydro_L_N`:
+  maximum absolute value `9.458744898438454e-11 N`.
+- `Y_weak_sum_N`: at most `5.835609773185979e-11 N`;
+  separate viscous normal actions grow to
+  `+/-0.7261309846 N`.
+
+Displaying only the near-zero hydrostatic resultant on
+the same axes as the viscous wall actions concealed
+the individually very large ~11 kN pressure forces.
+A second confusion would be to sum these separate
+contributions and call the result a certified *total*
+tank-wall load; **that physical reconstruction is
+still an OPEN research question**.
+
+The existing `sandbox/swe_moving_tank_media.py`
+now renders its historical
+`06_wall_terms_not_total_force.png` with
+**three panels**: (1) left/right hydrostatic pressure
+magnitudes in kN, with a dashed marked right-hand
+trace drawn ABOVE the overlapping left trace;
+(2) signed hydrostatic resultant, summed wall
+multipliers and two separate viscous normal terms in N,
+including a numeric `max|p_R-p_L|` annotation;
+(3) relative wall powers. The original
+`03_wall_contributions_native.gif` also now
+displays the pressure magnitudes above the signed
+resultants/viscous traces, showing actual saved
+accepted states only. The regression self-test
+exercises coincident synthetic 11-kN walls and rejects
+inconsistent reported net hydrostatic forces.
+
+No GetFEM model, solver/DAE numerical behavior,
+BDF2 controller, source archive or scientific
+acceptance threshold was changed. Regenerate all
+media offline using
+`python sandbox/swe_moving_tank_media.py
+--output-dir sandbox/outputs/swe_moving_tank/spinup_parabola_2s_20261209_213058`
+after updating the research branch; the original
+numeric archive remains unchanged.
