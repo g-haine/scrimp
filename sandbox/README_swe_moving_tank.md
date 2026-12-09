@@ -69,17 +69,23 @@ fingerprint and a chronological qualification log, is
 | P1-C2 — end-wall FE traces and multipliers | Native-qualified |
 | P1-C3 — reconstructed BDF Hamiltonian/power | **Native-qualified** |
 | P1-C4 — weak moments for phi=1 and phi=xi | **Native-qualified** |
-| P1-D1 — initial states and PETSc/DAE settings | **New: native qualification pending** |
-| P1-D2+ — domain/state/FEM and brick organization | Not started |
+| P1-D1 — initial states and PETSc/DAE settings | **Native-qualified** |
+| P1-D2 — domain, FE, states and port registration | **New: native qualification pending** |
+| P1-D3 — brick organization | Not started |
 
-The last native-qualified source is P1-C4, SHA-256
-`56c6ff04ed4af3915db4e698fee34df109d2997bdab0cae68b2b90778760af83`.
-The supplied `p1c4_qualification.zip` exactly reproduces the P1-C3
-numerical outputs (31/34 identical files; only source/path metadata and
-solver runtime logs differ).
-
-Current branch P1-D1 source SHA-256 (**requires new native qualification**):
+The last native-qualified source is P1-D1, SHA-256
 `94b8c0c02781a3957af01a0e64ac9c34c85ed0c9033b9a45eca1ee614e951f67`.
+The supplied `p1d1_qualification.zip` exactly reproduces the P1-C4
+native numerical outputs (31/34 identical files; only source/path
+metadata and solver runtime logs differ).
+
+Current P1-D2 source SHA-256 (**requires new native qualification**):
+`e560ac7135ce5aa22e717d9bbfa225ab20d05573da3cb646cf222760f85277ce`.
+
+P1-D2 changes only Python function ownership, using two helpers for the
+SCRIMP 1-D domain and the state/FEM/port registration. The whole-model
+SCRIMP/GetFEM call trace matches P1-D1 in 128 mocked configurations
+(not actual PETSc runs).
 
 For the current native qualification, use this **fresh** output folder:
 
@@ -90,7 +96,7 @@ python sandbox/swe_moving_tank_scrimp.py \
     --compare-pfem --wall-audit --no-gifs --scheme bdf \
     --mesh-size 0.1 --degree-h 2 --degree-u 2 \
     --quadrature-order 9 --nu 0.001 --dt 0.002 --final-time 0.04 \
-    --output-dir sandbox/outputs/swe_moving_tank/p1d1_qualification
+    --output-dir sandbox/outputs/swe_moving_tank/p1d2_qualification
 ```
 
 `research/sloshing-tank` is the **only** development branch, with

@@ -387,3 +387,67 @@ direct/PFEM BDF case with the newly published file in a fresh output
 directory. After that gate, consider extracting domain/state/FEM
 registration, and only then the more delicate brick registration.
 P4/P5 (beam) remain excluded.
+
+## P1-D1 native gate PASS; P1-D2 domain and ports extraction (9 December 2026)
+
+### P1-D1 — genuine native parity
+
+The supplied `p1d1_qualification.zip` was compared with
+`p1c4_qualification.zip`, using paths relative to each archive's
+output directory. Both contain 34 files and **31/34 are byte-for-byte
+identical**, including both `fields.npz` data sets, all numerical
+CSV/JSON outputs, the weak and power diagnostics, 14 PNGs and HTML.
+The two `scrimp.log` files differ in timestamps and wall-clock
+durations; in `report.json`, **only** `source.sha256` and
+`configuration.output_dir` differ. Both runs pass algebraic DAE
+initialization and complete 20 accepted BDF steps with 0 rejected and
+0 nonlinear solver failures. Direct: 60 nonlinear/68 linear iterations;
+PFEM: 59 nonlinear/64 linear iterations. **P1-D1 native PASS** on the
+serial fixed short reference, with no numerical output change.
+
+### P1-D2 — model domain, FE and port registration extraction
+
+P1-D2 introduces two same-file helpers:
+
+- `set_tank_domain()`: creates the same SCRIMP `Interval`, output
+  mesh path and optional `IM_GAUSS1D(q)` override **before brick
+  assembly**, then attaches the domain to the same `DPHS`.
+- `register_tank_states_ports()`: registers all six original pH
+  state/co-state pairs, their field CG FE and independent lumped DOFs,
+  the two algebraic tank speeds, both signed wall control ports and
+  their FE, and the optional DG resistive port **in exactly the
+  previous order**.
+
+The original `create_scrimp_system()` now calls the two helpers
+immediately after `set_output_name()` and before any macro/brick.
+The source text of the macro dictionary, GetFEM brick expressions,
+direct/PFEM selection, wall bricks, control values, initial states
+and PETSc/DAE settings remains unchanged.
+
+**Solver-free regression before publication:**
+
+- New source SHA-256:
+  `e560ac7135ce5aa22e717d9bbfa225ab20d05573da3cb646cf222760f85277ce`;
+  Git blob `f0e47178e22781835aab48dfad7f54adfd590c2b`.
+- Python compilation and full `--self-test` PASS; CLI `--help`
+  is identical except for temporary test script basenames.
+- Among original top-level function/class ASTs, **only
+  `create_scrimp_system()` has changed**. Both new helpers are
+  a literal move of existing blocks, not a reconstruction.
+- **128 complete mock-model differential scenarios** reproduce the
+  precise sequence and arguments of every SCRIMP/GetFEM factory,
+  `DPHS` registration, mesh quadrature, port/FEM/state, macro,
+  brick, wall control, initial condition, and PETSc time-scheme call.
+  Scope: FE degree pairs (CG2/CG2 or CG2/CG1), Gauss order (5/9),
+  equilibrium (yes/no), direct/PFEM, BDF/CN,
+  algebraic/pseudo initialization and MPI ranks (1/2).
+  The mock tests do **not** solve any native GetFEM/PETSc system.
+
+**P1-D2 NATIVE QUALIFICATION PENDING.** Run the original 20-step
+direct/PFEM BDF reference with the new source in a fresh directory
+and compare to `p1d1_qualification.zip` before extracting any
+GetFEM brick registration into P1-D3.
+
+**Research scope:** only translating/yawing fluid plus rigid tank.
+No beam discretization/coupling, no SCRIMP production changes and
+no GitHub Actions needed.

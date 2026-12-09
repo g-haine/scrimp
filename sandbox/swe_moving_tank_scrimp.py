@@ -474,39 +474,8 @@ def set_tank_time_scheme(sys, *, MPI, final_time: float, dt: float,
         scheme_opts["init_step_dt"] = dt * dt
     sys.set_time_scheme(**scheme_opts)
 
-def create_scrimp_system(cfg: Physics, *, mesh_size: float, final_time: float,
-                         dt: float, equilibrium: bool, output: Path,
-                         scheme: str = "cn", algebraic_init: bool = True,
-                         degree_h: int = 2, degree_u: int = 1,
-                         quadrature_order: int = 5,
-                         viscosity_form: str = "direct"):
-    """Assemble all six pH states, plus two global algebraic speeds.
-
-    Notation is deliberately close to the attached PDF:
-        alpha_h = b*h
-        alpha_u = rho*(u + V*cos(theta))
-        P, D, Ptheta, theta = lumped canonical variables
-        vt=V, om=omega = auxiliary algebraic (NOT extra ODEs)
-
-    The two wall multipliers enforce the relative velocity u=0.
-    """
-    import scrimp as S
-    import getfem as gf
-    from mpi4py import MPI
-
-    cfg.validate()
-    if viscosity_form not in ("direct", "pfem"):
-        raise ValueError("viscosity_form must be direct or pfem")
-    validate_fe_degrees(degree_h, degree_u)
-    validate_quadrature_order(quadrature_order)
-    if any(v <= 0 or not np.isfinite(v) for v in (mesh_size, final_time, dt)):
-        raise ValueError("Mesh size, final time and step must be positive")
-    # Validate selection BEFORE touching GetFEM or PETSc internals.
-    integrator = petsc_integrator_options(scheme)
-
-    gf.util_trace_level(0)
-    sys = S.DPHS("real")
-    sys.set_output_name("rotating_swe_tank", output_dir=str(output))
+def set_tank_domain(sys, *, S, gf, cfg: Physics, mesh_size: float, quadrature_order: int) -> None:
+    """Create the original SCRIMP 1-D domain and set Gauss quadrature before any bricks."""
     domain = S.Domain(
         "Interval", {"L": cfg.length, "h": mesh_size},
         mesh_output_dir=sys.get_output_path("mesh", create=True),
@@ -522,6 +491,9 @@ def create_scrimp_system(cfg: Physics, *, mesh_size: float, final_time: float,
         )
     sys.set_domain(domain)
 
+
+def register_tank_states_ports(sys, *, S, degree_h: int, degree_u: int, viscosity_form: str) -> None:
+    """Register six pH states, native FEs, wall constraints and optional PFEM port."""
     # Genuine global (lumped) DOFs: do NOT create fake FEM fields for
     # the tank momentum, centre position, angle or angular momentum.
     state_specs = [
@@ -586,6 +558,46 @@ def create_scrimp_system(cfg: Physics, *, mesh_size: float, final_time: float,
         sys.add_port(S.Port("Viscous dissipation", "f_r", "e_r",
                             "scalar-field", algebraic=True))
         sys.add_FEM(S.FEM("Viscous dissipation", degree_u - 1, "DG"))
+
+
+def create_scrimp_system(cfg: Physics, *, mesh_size: float, final_time: float,
+                         dt: float, equilibrium: bool, output: Path,
+                         scheme: str = "cn", algebraic_init: bool = True,
+                         degree_h: int = 2, degree_u: int = 1,
+                         quadrature_order: int = 5,
+                         viscosity_form: str = "direct"):
+    """Assemble all six pH states, plus two global algebraic speeds.
+
+    Notation is deliberately close to the attached PDF:
+        alpha_h = b*h
+        alpha_u = rho*(u + V*cos(theta))
+        P, D, Ptheta, theta = lumped canonical variables
+        vt=V, om=omega = auxiliary algebraic (NOT extra ODEs)
+
+    The two wall multipliers enforce the relative velocity u=0.
+    """
+    import scrimp as S
+    import getfem as gf
+    from mpi4py import MPI
+
+    cfg.validate()
+    if viscosity_form not in ("direct", "pfem"):
+        raise ValueError("viscosity_form must be direct or pfem")
+    validate_fe_degrees(degree_h, degree_u)
+    validate_quadrature_order(quadrature_order)
+    if any(v <= 0 or not np.isfinite(v) for v in (mesh_size, final_time, dt)):
+        raise ValueError("Mesh size, final time and step must be positive")
+    # Validate selection BEFORE touching GetFEM or PETSc internals.
+    integrator = petsc_integrator_options(scheme)
+
+    gf.util_trace_level(0)
+    sys = S.DPHS("real")
+    sys.set_output_name("rotating_swe_tank", output_dir=str(output))
+    set_tank_domain(sys, S=S, gf=gf, cfg=cfg, mesh_size=mesh_size,
+                    quadrature_order=quadrature_order)
+
+    register_tank_states_ports(sys, S=S, degree_h=degree_h,
+                               degree_u=degree_u, viscosity_form=viscosity_form)
 
     # GWFL/GF macros. GetFEM's X(1) is the physical coordinate in
     # [0,L]; xi is centred, exactly as in the PDF [-L/2,L/2].
