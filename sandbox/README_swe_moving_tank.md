@@ -68,17 +68,18 @@ fingerprint and a chronological qualification log, is
 | P1-C1 — accepted FE snapshots and GetFEM integration | Native-qualified |
 | P1-C2 — end-wall FE traces and multipliers | Native-qualified |
 | P1-C3 — reconstructed BDF Hamiltonian/power | **Native-qualified** |
-| P1-C4 — weak moments for phi=1 and phi=xi | **New: native qualification pending** |
-| P1-D — reorganizing SCRIMP model assembly | Not started |
+| P1-C4 — weak moments for phi=1 and phi=xi | **Native-qualified** |
+| P1-D1 — initial states and PETSc/DAE settings | **New: native qualification pending** |
+| P1-D2+ — domain/state/FEM and brick organization | Not started |
 
-The last native-qualified source is P1-C3, SHA-256
-`9b3f53907ccc0edf73a130cd18da6c5a7af419aa68c88bcde6658433779fd0a8`.
-The supplied `p1c3_qualification.zip` matches P1-C2 for 31 of 34
-files, including all numerical arrays, figures and weak/power diagnostics;
-the other files differ only in run logs/source/path metadata.
-
-Current branch P1-C4 source SHA-256 (requires fresh Docker qualification):
+The last native-qualified source is P1-C4, SHA-256
 `56c6ff04ed4af3915db4e698fee34df109d2997bdab0cae68b2b90778760af83`.
+The supplied `p1c4_qualification.zip` exactly reproduces the P1-C3
+numerical outputs (31/34 identical files; only source/path metadata and
+solver runtime logs differ).
+
+Current branch P1-D1 source SHA-256 (**requires new native qualification**):
+`94b8c0c02781a3957af01a0e64ac9c34c85ed0c9033b9a45eca1ee614e951f67`.
 
 For the current native qualification, use this **fresh** output folder:
 
@@ -89,7 +90,7 @@ python sandbox/swe_moving_tank_scrimp.py \
     --compare-pfem --wall-audit --no-gifs --scheme bdf \
     --mesh-size 0.1 --degree-h 2 --degree-u 2 \
     --quadrature-order 9 --nu 0.001 --dt 0.002 --final-time 0.04 \
-    --output-dir sandbox/outputs/swe_moving_tank/p1c4_qualification
+    --output-dir sandbox/outputs/swe_moving_tank/p1d1_qualification
 ```
 
 `research/sloshing-tank` is the **only** development branch, with

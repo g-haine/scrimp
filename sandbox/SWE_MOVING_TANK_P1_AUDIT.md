@@ -321,3 +321,69 @@ viscosity contribution, BDF startup status, and output dictionary key.
 No model, state, GetFEM brick, time-step scheme, physical wall-force
 interpretation, data key or output schema was intentionally changed.
 **P1-C4 status: published for qualification, NOT yet native-qualified.**
+
+## P1-C4 native gate PASS; P1-D1 initial conditions and TS-option extraction (9 December 2026)
+
+### P1-C4 — native numerical equality
+
+The user-provided `p1c4_qualification.zip` was compared with the
+already-qualified `p1c3_qualification.zip`. All 34 relative files are
+present in both. **31/34 are byte-for-byte identical** (including
+direct/PFEM `fields.npz`, native wall/power/weak test CSVs, numerical
+JSON summaries, all 14 PNGs, and `index.html`). The three different
+files are the two `scrimp.log` files and `report.json`, whose *only*
+different JSON fields are `source.sha256` and
+`configuration.output_dir`. The two native initializers pass;
+20 accepted BDF steps per solve, no rejected steps or nonlinear
+failures. The final accepted-state trapezoidal energy-ledger defect
+is -1.0688466553997146e-3 J (direct) and -1.0688466517617206e-3 J
+(PFEM). Weak residuals after startup are still 2.7112029288e-10 /
+2.9297864135e-10 N (constant) and 1.0512923865e-11 /
+1.1441292358e-11 N m (linear). **P1-C4: native PASS** on the
+reference case. The P1-C refactor is complete.
+
+### P1-D1 — model initialization and PETSc/DAE settings
+
+`create_scrimp_system()` previously mixed physical initial conditions,
+initial-momentum quadrature, solver tolerance dictionaries, MPI LU
+selection and DAE initialization settings with the pH model bricks.
+P1-D1 makes these responsibilities explicit with two same-file
+helpers: `set_tank_initial_conditions(sys, cfg, equilibrium)` and
+`set_tank_time_scheme(sys, MPI=..., final_time=..., dt=...,
+algebraic_init=..., integrator=...)`.
+
+This is a **literal code move**, preserving the order and parameter
+values of every `set_initial_value`, `gf_model.set_variable` and
+`set_time_scheme` call. In particular:
+- Physical `Ptheta(0)` continues to use the 6001-point
+  `physical_section` / `initial_global_momenta` quadrature.
+- `ts_exact_final_time=matchstep`, fixed time step/adapt, all
+  SNES/KSP tolerances, MPI-conditional `mumps`/`superlu`,
+  algebraic/pseudo initialization and pseudo `init_step_dt=dt**2`
+  are preserved.
+- Domain, 1D Gauss quadrature, six pH states and costates, FEM
+  degree checks, wall multipliers, viscous direct/PFEM bricks,
+  physical macros and all core GetFEM/PETSc expressions are
+  **unchanged**.
+
+**Solver-free evidence on the exact Git-object source:**
+- P1-D1 source SHA-256
+  `94b8c0c02781a3957af01a0e64ac9c34c85ed0c9033b9a45eca1ee614e951f67`;
+  Git blob `57410e128c8727ccd27b840e4a3344f7facc44f2`.
+- `python -m py_compile`, `--self-test` PASS; `--help` is exactly
+  unchanged when the same script basename is used.
+- Source AST: among all pre-existing top-level functions/classes,
+  **only `create_scrimp_system()` changed**; the two helpers are new.
+- Differential replay using a recording SCRIMP double compares
+  original and new initialization **exactly** for `equilibrium`
+  false/true (eight ordered calls per case).
+- Exact PETSc keyword-dictionary and call-order equality for all
+  eight tested configurations: MPI ranks 1/2, CN/BDF, and
+  algebraic/pseudo initialization. This is a mock of the builder
+  interface, **not an MPI or PETSc native run**.
+
+**P1-D1 native status: PENDING.** Repeat the fixed 20-step
+direct/PFEM BDF case with the newly published file in a fresh output
+directory. After that gate, consider extracting domain/state/FEM
+registration, and only then the more delicate brick registration.
+P4/P5 (beam) remain excluded.

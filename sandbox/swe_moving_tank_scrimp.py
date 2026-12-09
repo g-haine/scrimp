@@ -409,6 +409,71 @@ def validate_fe_degrees(degree_h: int, degree_u: int) -> None:
         raise ValueError("Supported research CG degrees are 1, 2 or 3")
 
 
+def set_tank_initial_conditions(sys, cfg: Physics, equilibrium: bool) -> None:
+    """Apply the original fluid/tank initial states in their established order.
+
+    Keep the independent 6001-point quadrature for Ptheta(0): changing it
+    would silently alter the physical initial angular momentum.
+    """
+    # A slight asymmetric bump excites the moving tank. The equilibrium
+    # option instead creates the exact centrifugal parabola (rigid rotation).
+    if equilibrium:
+        init_area = (
+            f"{cfg.width}*({cfg.mean_depth}+"
+            f"{cfg.initial_spin**2/(2*cfg.gravity)}*"
+            f"((x-{cfg.length/2})**2-{cfg.length**2}/12))"
+        )
+    else:
+        # The bump is at xi=-0.13*L, i.e. x=(0.5-0.13)*L on [0,L].
+        bump_centre_on_mesh = (0.5 - 0.13) * cfg.length
+        init_area = (
+            f"{cfg.width}*({cfg.mean_depth}+{cfg.bump_height}*"
+            f"np.exp(-12*(x-{bump_centre_on_mesh})**2))"
+        )
+    sys.set_initial_value("alpha_h", init_area)
+    # theta(0)=0, vt(0)=0, u(0)=0, so absolute alpha_u(0)=0.
+    sys.set_initial_value("alpha_u", "0.0")
+    sys.set_initial_value("P", 0.0)
+    sys.set_initial_value("D", 0.0)
+    sys.set_initial_value("theta", 0.0)
+    # Independent quadrature for the *physical* initial total inertia.
+    xi0 = np.linspace(-cfg.length / 2, cfg.length / 2, 6001)
+    depth0 = physical_section(xi0, cfg, equilibrium)
+    _, ptheta0 = initial_global_momenta(xi0, cfg, depth0)
+    sys.set_initial_value("Ptheta", ptheta0)
+    sys.gf_model.set_variable("vt", np.array([0.0]))
+    sys.gf_model.set_variable("om", np.array([cfg.initial_spin]))
+
+
+def set_tank_time_scheme(sys, *, MPI, final_time: float, dt: float,
+                         algebraic_init: bool, integrator: dict) -> None:
+    """Apply original PETSc TS and DAE initialization settings verbatim.
+
+    In particular, keep the direct/PFEM numerical tolerances identical,
+    the MPI direct solver choice and the pseudo-initializer time step.
+    """
+    # The algebraic initializer must not perturb the prescribed initial
+    # *differential* states. SCRIMP v1.3.2 supports qualified nonlinear DAE
+    # classes, but THIS new rotating model still needs native qualification.
+    nmpi = MPI.COMM_WORLD.Get_size()
+    scheme_opts = dict(
+        ts_exact_final_time="matchstep",
+        ts_adapt_type="none",
+        ksp_type="gmres", pc_type="lu",
+        pc_factor_mat_solver_type="mumps" if nmpi > 1 else "superlu",
+        # Exactly the SAME nonlinear and linear tolerances for every
+        # integrator; no reliance on run-specific PETSc default values.
+        snes_atol=1e-11, snes_rtol=1e-12, snes_stol=1e-14,
+        ksp_rtol=1e-12,
+        t_0=0.0, t_f=float(final_time), dt=float(dt), dt_save=float(dt),
+        init_step=True,
+        init_step_ts_type="algebraic" if algebraic_init else "pseudo",
+    )
+    scheme_opts.update(integrator)
+    if not algebraic_init:
+        scheme_opts["init_step_dt"] = dt * dt
+    sys.set_time_scheme(**scheme_opts)
+
 def create_scrimp_system(cfg: Physics, *, mesh_size: float, final_time: float,
                          dt: float, equilibrium: bool, output: Path,
                          scheme: str = "cn", algebraic_init: bool = True,
@@ -665,56 +730,10 @@ def create_scrimp_system(cfg: Physics, *, mesh_size: float, final_time: float,
     for side in ("L", "R"):
         sys.set_control("Closed wall " + side, "0.")
 
-    # A slight asymmetric bump excites the moving tank. The equilibrium
-    # option instead creates the exact centrifugal parabola (rigid rotation).
-    if equilibrium:
-        init_area = (
-            f"{cfg.width}*({cfg.mean_depth}+"
-            f"{cfg.initial_spin**2/(2*cfg.gravity)}*"
-            f"((x-{cfg.length/2})**2-{cfg.length**2}/12))"
-        )
-    else:
-        # The bump is at xi=-0.13*L, i.e. x=(0.5-0.13)*L on [0,L].
-        bump_centre_on_mesh = (0.5 - 0.13) * cfg.length
-        init_area = (
-            f"{cfg.width}*({cfg.mean_depth}+{cfg.bump_height}*"
-            f"np.exp(-12*(x-{bump_centre_on_mesh})**2))"
-        )
-    sys.set_initial_value("alpha_h", init_area)
-    # theta(0)=0, vt(0)=0, u(0)=0, so absolute alpha_u(0)=0.
-    sys.set_initial_value("alpha_u", "0.0")
-    sys.set_initial_value("P", 0.0)
-    sys.set_initial_value("D", 0.0)
-    sys.set_initial_value("theta", 0.0)
-    # Independent quadrature for the *physical* initial total inertia.
-    xi0 = np.linspace(-cfg.length / 2, cfg.length / 2, 6001)
-    depth0 = physical_section(xi0, cfg, equilibrium)
-    _, ptheta0 = initial_global_momenta(xi0, cfg, depth0)
-    sys.set_initial_value("Ptheta", ptheta0)
-    sys.gf_model.set_variable("vt", np.array([0.0]))
-    sys.gf_model.set_variable("om", np.array([cfg.initial_spin]))
+    set_tank_initial_conditions(sys, cfg, equilibrium)
 
-    # The algebraic initializer must not perturb the prescribed initial
-    # *differential* states. SCRIMP v1.3.2 supports qualified nonlinear DAE
-    # classes, but THIS new rotating model still needs native qualification.
-    nmpi = MPI.COMM_WORLD.Get_size()
-    scheme_opts = dict(
-        ts_exact_final_time="matchstep",
-        ts_adapt_type="none",
-        ksp_type="gmres", pc_type="lu",
-        pc_factor_mat_solver_type="mumps" if nmpi > 1 else "superlu",
-        # Exactly the SAME nonlinear and linear tolerances for every
-        # integrator; no reliance on run-specific PETSc default values.
-        snes_atol=1e-11, snes_rtol=1e-12, snes_stol=1e-14,
-        ksp_rtol=1e-12,
-        t_0=0.0, t_f=float(final_time), dt=float(dt), dt_save=float(dt),
-        init_step=True,
-        init_step_ts_type="algebraic" if algebraic_init else "pseudo",
-    )
-    scheme_opts.update(integrator)
-    if not algebraic_init:
-        scheme_opts["init_step_dt"] = dt * dt
-    sys.set_time_scheme(**scheme_opts)
+    set_tank_time_scheme(sys, MPI=MPI, final_time=final_time, dt=dt,
+                         algebraic_init=algebraic_init, integrator=integrator)
     return sys
 
 
