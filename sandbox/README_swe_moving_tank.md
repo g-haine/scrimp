@@ -627,6 +627,8 @@ The THREE existing files retain their unique responsibilities:
 - `sandbox/swe_moving_tank_media.py`: offline/render-only
   `12_spinup_profiles_and_parabola.png`,
   `13_spinup_physical_dashboard.png`,
+  `17_spinup_angular_momentum_ledger.png` (canonical
+  `Ptheta(t)-Ptheta(0)` versus integrated `Mext-e_theta`),
   `14_spinup_towards_parabola.gif`;
   when comparing both viscous forms,
   `15_spinup_direct_resistive_port_parity.png`.
