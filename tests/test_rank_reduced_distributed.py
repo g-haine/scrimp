@@ -23,7 +23,8 @@ for node in TREE.body:
         exec(compile(ast.Module(body=[node],type_ignores=[]),str(SOURCE),'exec'),ENV)
 for node in TREE.body:
     if isinstance(node,ast.FunctionDef) and node.name in ('rank_options','index_layout',
-                                                          '_check_certificate','_real_scalar'):
+                                                          '_check_certificate','_real_scalar',
+                                                          '_small_singular_vectors'):
         exec(compile(ast.Module(body=[node],type_ignores=[]),str(SOURCE),'exec'),ENV)
 
 
@@ -44,6 +45,90 @@ class RankRules(unittest.TestCase):
     def test_refuse_ambiguous_near_cutoff(self):
         with self.assertRaisesRegex(ValueError,'ambiguous'):
             ENV['_check_certificate']([9e-10,.03],10.,1e-10,8)
+
+    def test_svd_explicitly_uses_cyclic_not_default_cross(self):
+        """The solver must avoid normal equations for near-zero sigmas."""
+        calls = []
+
+        class FakeVec:
+            def copy(self):
+                return FakeVec()
+
+            def destroy(self):
+                pass
+
+        class FakeOperator:
+            def getComm(self):
+                return 'fake_comm'
+
+            def createVecLeft(self):
+                return FakeVec()
+
+            def createVecRight(self):
+                return FakeVec()
+
+        class FakeSVD:
+            class Type:
+                CYCLIC = 'cyclic'
+
+            class Which:
+                SMALLEST = 'smallest'
+
+            def create(self, comm):
+                calls.append(('create', comm))
+                return self
+
+            def setOperator(self, op):
+                calls.append('operator')
+
+            def setOptionsPrefix(self, prefix):
+                calls.append(('prefix', prefix))
+
+            def setType(self, typ):
+                calls.append(('type', typ))
+
+            def setWhichSingularTriplets(self, which):
+                calls.append(('which', which))
+
+            def setDimensions(self, *, nsv):
+                calls.append(('nsv', nsv))
+
+            def setTolerances(self, **kwargs):
+                calls.append('tolerances')
+
+            def setFromOptions(self):
+                calls.append('options')
+
+            def solve(self):
+                calls.append('solve')
+
+            def getConvergedReason(self):
+                return 1
+
+            def getConverged(self):
+                return 2
+
+            def getSingularTriplet(self, i, left, right):
+                return (0., 2.)[i]
+
+            def destroy(self):
+                calls.append('destroy')
+
+        class FakeSLEPc:
+            SVD = FakeSVD
+
+        retained = []
+        values = ENV['_small_singular_vectors'](
+            FakeSLEPc, FakeOperator(), 2, 'scrimp_dae_rank_right_', retained
+        )
+        np.testing.assert_array_equal(values, [0., 2.])
+        self.assertEqual(len(retained), 2)
+        self.assertIn(('type', 'cyclic'), calls)
+        self.assertLess(calls.index(('type', 'cyclic')), calls.index('options'))
+
+    def test_ambiguity_error_exposes_actual_slepc_values(self):
+        with self.assertRaisesRegex(ValueError, 'singular_values='):
+            ENV['_check_certificate']([2e-10, .03], 3.64, 1e-10, 8)
 
     def test_index_layout_does_not_assume_contiguity(self):
         d,a=ENV['index_layout'](8,np.array([1,4,6]))

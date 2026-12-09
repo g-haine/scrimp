@@ -130,3 +130,56 @@ comparison with original v0.6.1. All these claims remain pending.
 
 The BDF startup step quality and the spin-from-rest / hold / relax
 energy scenario are separate next phases after #43 is qualified.
+
+## 9 December 2026 — first real MPI=1 native spectral failure and narrow fix
+
+The native `mpiexec -n 1 ... --native-smoke` on commit `f51f8a1`
+failed in the **first synthetic nullity=2 case**, inside
+`_check_certificate()` with `Jaa rank ambiguous near cutoff`.
+The original test matrix has the *exact* singular values (by NumPy)
+`[3.0714859, 1.95345191, 0, 0]`, Frobenius norm
+`3.640054944640259`, and the unchanged cutoff
+`3.640054944640259e-10`. No KKT factorization or physical tank
+simulation was reached in this failed native run.
+
+The likely source of the spurious near-zero singular values is
+SLEPc's **default CROSS solver**, which works with `Jaa.T @ Jaa`
+and can lose significant relative accuracy for the smallest
+singular values. SLEPc's user manual explicitly discusses this
+limitation and the more accurate **CYCLIC** formulation with
+`[0 Jaa; Jaa.T 0]`. This is a plausible explanation, **not yet
+confirmed by a measured SLEPc spectrum from Docker**.
+
+The smallest-singular-triplet helper now explicitly calls
+`svd.setType(SLEPc.SVD.Type.CYCLIC)` before `setFromOptions()`;
+the SLEPc options prefixes remain active for research overrides.
+The strict rank threshold, 10× ambiguity band, left/right
+nullspace certificate, KKT residual gates and original DAE
+IFunction checks **are not weakened**. If the certificate still
+rejects, the exception prints the actual smallest values and
+the norm/cutoff to facilitate a precise follow-up diagnosis.
+
+Two new source-only regressions verify the CYCLIC API selection
+and the spectral diagnostics. **10/10 offline tests pass.**
+No native rerun has happened for the fix; no qualification claim
+may be made until the **single-rank** smoke succeeds. A failure
+of CYCLIC must be inspected, **not** bypassed by loosening the
+rank threshold.
+
+### Minimal rerun (inside /work Docker)
+
+```bash
+python -m py_compile scrimp/utils/rank_reduced_distributed.py \
+    tests/test_rank_reduced_distributed.py
+python tests/test_rank_reduced_distributed.py
+
+mkdir -p sandbox/outputs/swe_moving_tank/issue43_slepc_native
+mpiexec -n 1 python -u tests/test_rank_reduced_distributed.py --native-smoke \
+    > sandbox/outputs/swe_moving_tank/issue43_slepc_native/mpi1_cyclic.log 2>&1
+rc=$?
+echo "MPI 1 CYCLIC exit status: $rc"
+tail -n 100 sandbox/outputs/swe_moving_tank/issue43_slepc_native/mpi1_cyclic.log
+```
+
+No `set -e`, `exit 1` or `pipefail` is needed for this diagnostic
+shell session; do not start MPI 2/4 until MPI 1 passes.

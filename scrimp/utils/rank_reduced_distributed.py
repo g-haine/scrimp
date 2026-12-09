@@ -62,7 +62,13 @@ def _check_certificate(singular_values, norm, relative_cutoff, max_nullity):
         raise UnsupportedDistributedRankReduction("Unreliable SLEPc singular values")
     threshold = max(1e-13, relative_cutoff*norm)
     if np.any((s >= threshold/10) & (s <= threshold*10)):
-        raise UnsupportedDistributedRankReduction("Jaa rank ambiguous near cutoff")
+        # Never lower the rank cutoff to accept an unreliable SVD.
+        # Include the observed smallest triplets for post-mortem checks.
+        raise UnsupportedDistributedRankReduction(
+            "Jaa rank ambiguous near cutoff: "
+            f"threshold={threshold:.17g}, ||Jaa||_F={norm:.17g}, "
+            f"singular_values={np.array2string(s, precision=17)}"
+        )
     k = int(np.count_nonzero(s < threshold))
     if k > max_nullity or (k == len(s) and len(s) <= max_nullity):
         raise UnsupportedDistributedRankReduction(
@@ -76,6 +82,12 @@ def _small_singular_vectors(slepc, op, nsv, prefix, keep):
     try:
         svd.setOperator(op)
         svd.setOptionsPrefix(prefix)
+        # SLEPc's default CROSS SVD diagonalizes A^T A and hence squares
+        # the small singular values. Near a genuine nullspace this can
+        # create spurious O(sqrt(eps)) singular triplets inside the strict
+        # rank-ambiguity band. CYCLIC works with [0 A; A^T 0] instead.
+        # Keep the SAME rank cutoff and independent residual certificates.
+        svd.setType(slepc.SVD.Type.CYCLIC)
         svd.setWhichSingularTriplets(slepc.SVD.Which.SMALLEST)
         svd.setDimensions(nsv=nsv)
         svd.setTolerances(tol=1e-12, max_it=3000)
