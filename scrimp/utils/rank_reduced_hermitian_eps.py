@@ -112,7 +112,9 @@ def _projected_halves_are_significant(full_norm, left_norm, right_norm,
 
 def _eps_requested_sizes(n, cap):
     """Bounded geometric spectral search until zero modes have a positive gap."""
-    maximum = min(2 * n, 2 * cap + 2)
+    # Krylov-Schur needs a search subspace larger than nev; avoid
+    # requesting all 2*n eigenpairs when testing small algebraic blocks.
+    maximum = min(max(1, 2 * n - 1), 2 * cap + 2)
     minimum = min(maximum, 6)
     count = minimum
     result = []
