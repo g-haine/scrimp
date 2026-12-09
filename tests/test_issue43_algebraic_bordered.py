@@ -184,6 +184,43 @@ class BorderedKernelPolishing(unittest.TestCase):
                 obj.destroy()
             aa.destroy()
 
+    def test_poorly_conditioned_nonnormal_kernel_is_polished(self):
+        # PFEM-like small nonzero singular value and ~1e-10
+        # spurious nullspace leakage, independent of the tank model.
+        gap=3.45237807e-5
+        aa=make_a([(0,0,1.),(1,1,gap),(2,0,.2)])
+        keep=[]
+        try:
+            e1=np.array([0.,1.,0.,0.])
+            e2=np.array([0.,0.,1.,0.])
+            e3=np.array([0.,0.,0.,1.])
+            left0=np.array([-.2,0.,1.,0.])/np.sqrt(1.04)
+            v0=e2+5.e-6*e1
+            v0/=np.linalg.norm(v0)
+            w0=left0+2.e-6*e1
+            w0/=np.linalg.norm(w0)
+            w=[make_vec(aa,w0,True),make_vec(aa,e3,True)]
+            v=[make_vec(aa,v0,False),make_vec(aa,e3,False)]
+            keep.extend(w+v)
+            polished_w,polished_v,diagnostic=polish_bordered_null_bases(
+                aa,w,v,keep)
+            self.assertEqual(len(polished_w),2)
+            self.assertEqual(len(polished_v),2)
+            self.assertGreater(diagnostic["pre_null_max_defect"],1.e-10)
+            self.assertLess(diagnostic["post_null_max_defect"],1.e-11)
+            self.assertLess(diagnostic["bordered_max_defect"],1.e-11)
+            if PETSc.COMM_WORLD.getRank()==0:
+                print(
+                    "PASS_ISSUE43_POLISH_CLUSTERED_GAP "
+                    f"MPI={PETSc.COMM_WORLD.getSize()} "
+                    f"before={diagnostic['pre_null_max_defect']:.3e} "
+                    f"after={diagnostic['post_null_max_defect']:.3e}",
+                    flush=True)
+        finally:
+            for obj in reversed(keep):
+                obj.destroy()
+            aa.destroy()
+
     def test_rank_zero_is_noop(self):
         aa=make_a([(0,0,2.),(1,1,3.),(2,2,4.),(3,3,5.)])
         try:
