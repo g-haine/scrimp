@@ -389,6 +389,13 @@ def render_html_overview(report: dict, graphics: list[str], gifs: list[str]) -> 
     from html import escape
     def e(v): return escape(str(v))
     titles={
+        "01_fluid_profiles.png":"Calculated initial and final free-surface profiles",
+        "02_tank_motion.png":"Observed rigid-body translation and yaw",
+        "03_energy_and_mass.png":"Hamiltonian ledger and mass drift",
+        "12_spinup_profiles_and_parabola.png":"Flat to parabolic free surface: calculated profiles versus theory",
+        "13_spinup_physical_dashboard.png":"Spin-up controller, profile RMS, energy and velocity checks",
+        "14_spinup_towards_parabola.gif":"Actual accepted-state fluid profile approaching the predicted parabola",
+        "15_spinup_direct_resistive_port_parity.png":"Equivalent viscous representations within PFEM during spin-up",
         "04_resistive_port_power.png":"Native dissipative power and explicit resistive-port identity",
         "05_accepted_state_energy_ledger.png":"Hamiltonian/work/dissipation: accepted-state diagnostic",
         "06_wall_terms_not_total_force.png":"Hydrostatic, viscous and multiplier terms (not a total-force claim)",
@@ -401,7 +408,12 @@ def render_html_overview(report: dict, graphics: list[str], gifs: list[str]) -> 
         "10_BDF_candidate_power_and_chain_rule.png":"Native FE Hamiltonian pairing vs reconstructed BE/BDF2 power and chain-rule defect",
         "11_weak_momentum_constant_and_linear.png":"Two exact CG weak tests: phi=1 (net force) and phi=xi (spatial moment). Saved-node BDF residuals, not physical local wall forces.",
     }
-    media='\n'.join('<section><h2>'+e(titles.get(p,p))+'</h2><img src="'+e(p)+
+    def title_for(path):
+        base=Path(path).name
+        name=titles.get(base,base)
+        parent=Path(path).parent
+        return f"{parent.name} — {name}" if parent!=Path(".") else name
+    media='\n'.join('<section><h2>'+e(title_for(p))+'</h2><img src="'+e(p)+
                     '" loading="lazy" style="width:100%;max-width:980px"></section>'
                     for p in (graphics+gifs))
     state=e(report.get('status','UNKNOWN'))
@@ -1316,14 +1328,21 @@ def render_saved_results(directory: Path, *, no_gifs: bool=False,
             report['configuration'].get('viscosity_form','direct'))
         case=_saved_case(solo_folder,label)
         cases=[(case,solo_folder)];partner=None
+    case_figures=[]
     for one,folder in cases:
         cfg=Physics(**json.loads((folder/'parameters.json').read_text(encoding='utf-8')))
         config=json.loads((folder/'run_configuration.json').read_text(encoding='utf-8'))
         plot_report_figures(one['data'],cfg,folder,
                             bool(report['configuration'].get('equilibrium',False)),
                             compute_report_budget(one['data']),_plt())
+        for name in ("01_fluid_profiles.png","02_tank_motion.png",
+                     "03_energy_and_mass.png"):
+            if not (folder/name).is_file():
+                raise RuntimeError(f"Missing generated case figure {folder/name}")
+            case_figures.append(str((folder/name).relative_to(directory)))
     files,gifs,warnings=generate_media(case,directory,no_gifs=no_gifs,
         gif_frames=gif_frames,gif_fps=gif_fps,compare_partner=partner)
+    files=case_figures+files
     if cfg.spinup_target_spin is not None:
         try:
             extra_figs,extra_gifs=render_spinup_evidence(
