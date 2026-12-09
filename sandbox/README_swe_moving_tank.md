@@ -827,3 +827,78 @@ No default SCRIMP behavior, production release, master
 branch, or GitHub Actions has been changed. Further
 generic EPS qualification remains separate from the
 current moving-tank research.
+
+## 9 Dec 2026 — automatic EPS actual retry qualified with default rank cutoff
+
+The new **adaptive** direct-Hermitian EPS shift-selection gate PASSED
+on the real flat-rest/torque spin-up physical tank under
+`SCRIMP_DAE_RANK_RELATIVE_CUTOFF` **unset** (default `1e-10`).
+This native rank-1 MPI pilot was genuinely GetFEM/PETSc/SLEPc,
+`nu=0.02`, `--viscosity-form resistive_port`,
+BDF2 + `--bdf-startup-substeps 4`, `dt=.002`, `T=.08`,
+CG2/CG2-DG1 and quadrature 9.
+
+The original log and machine-readable native report both record:
+```text
+ISSUE43_EPS_AUTO_SHIFT selected=4.42847907e-07
+  threshold=1.00124157e-07
+  attempted=[1.6019865090823256e-06, 4.4284790652427877e-07]
+  gap=1.77139163e-06
+  search_trials=2
+  first trial failure=no_complete_resolved_gap
+ISSUE43_EPS_POLISH nullity=2 mode=bordered_mumps
+  pre_null_max_defect=4.54695037e-12
+  post_null_max_defect=7.68794157e-18
+ISSUE43_EPS_REDUCED_KKT size=88 residual=7.83319304e-27
+Algebraic DAE initial projection true ||F_a||=1.21557306e-12
+  accuracy_met=True
+Steps: 44 (0 rejected, 0 nonlinear failures)
+UNIFIED STATUS: PASS_NATIVE_SOLVE_WITH_DIAGNOSTICS
+SPINUP EVIDENCE integrity=PASS_SPINUP_EVIDENCE_INTEGRITY
+  equilibrium=NOT_YET_NEAR_STEADY_PARABOLA
+PASS_SAVED_NATIVE_SOLUTIONS ... cases=1
+```
+The shift reduction explicitly uses the observed first nonzero
+eigenvalue, not a model-specific fixed value. The original
+nullity/rank/KKT/DAE checks remain strict.
+
+All THREE user-provided ZIPs were read independently:
+`spinup_smoke_20261209_211811.zip` (manual shift `4e-7`,
+relative cutoff `2e-11`);
+`spinup_auto_eps_20261209_212512.zip` (auto one-trial, same
+strict cutoff); and
+`spinup_auto_default_20261209_212840.zip` (auto two-trial,
+default cutoff). Each contains 45 accepted
+`native_states.npz` vectors of 258 FE coefficients;
+the time grids are *exactly* identical, physics and original
+simulation-source SHA256 `993697d746ef076d82034b9d87a392ba24f2807588bcca5c8c0f7747c648bd21`
+match. Against the manual baseline,
+the **maximum absolute coefficient difference is
+`2.200930410145574e-17`** for the *default-cutoff auto*
+run (and `3.3068166260807885e-17` for the
+strict-cutoff auto run). Sampled depth, total energy
+and mass arrays are exactly identical; angular-speed
+max difference `4.336808689942018e-19 rad/s`.
+
+This completes the scoped **MPI1 physical auto-EPS shift
+one-trial AND genuine retry** qualification at default
+rank threshold, but not a full matrix/mesh/MPI2/4
+generality proof. Generic #43 production integration,
+master/release, and GitHub Actions remain **deferred**.
+
+**Next scoped physics step:** use
+`SCRIMP_DAE_RANK_EPS_SHIFT=auto`, leave
+`SCRIMP_DAE_RANK_RELATIVE_CUTOFF` unset and run
+the same physical configuration to `--final-time 2.0`
+in a FRESH output directory, preserving initial spin=0,
+bump_height=0, controller target=.8, ramp=.5, feedback
+time constant=1, viscosity=.02, all mesh/BDF parameters,
+and walls. Call existing
+`sandbox/swe_moving_tank_tests.py --check-output`
+then `sandbox/swe_moving_tank_media.py --output-dir ...`
+after a genuine native PASS. Analyse the saved
+`spinup_final_omega`, target/actual centrifugal profile,
+normalised profile RMS, remaining relative fluid speed,
+external torque/work, dissipation and native wall/energy
+ledgers. The resulting 2-second run is a first evolution
+study, **not** pre-certified steady-state convergence.
