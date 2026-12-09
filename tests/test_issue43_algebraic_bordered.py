@@ -15,6 +15,7 @@ from scrimp.utils.rank_reduced_distributed import (
 )
 from scrimp.utils.rank_reduced_algebraic_bordered import (
     reconstruct_bordered_algebraic_rate,
+    polish_bordered_null_bases,
 )
 
 
@@ -114,6 +115,87 @@ class BorderedAlgebraicRates(unittest.TestCase):
                       [e2,e3],[e2,e3],
                       np.array([1.,2.,0.,0.]),incompatible=True)
 
+
+
+class BorderedKernelPolishing(unittest.TestCase):
+    """Polish both nullspaces of nonnormal A from imperfect EPS-like input."""
+
+    def test_nonnormal_two_null_directions_are_refined(self):
+        # A is nonnormal; its left/right nullspaces are different.
+        aa=make_a([(0,0,2.),(1,1,3.),(2,0,1.)])
+        keep=[]
+        try:
+            e0=np.array([1.,0.,0.,0.])
+            e1=np.array([0.,1.,0.,0.])
+            e2=np.array([0.,0.,1.,0.])
+            e3=np.array([0.,0.,0.,1.])
+            true_left=np.array([-1.,0.,2.,0.])/np.sqrt(5.)
+            delta=1e-7
+            right_approx=e2+delta*e0
+            right_approx/=np.linalg.norm(right_approx)
+            left_approx=true_left+delta*e1
+            left_approx/=np.linalg.norm(left_approx)
+            w=[make_vec(aa,left_approx,True),
+               make_vec(aa,e3,True)]
+            v=[make_vec(aa,right_approx,False),
+               make_vec(aa,e3,False)]
+            keep.extend(w+v)
+            before=aa.createVecLeft()
+            keep.append(before)
+            aa.mult(v[0],before)
+            self.assertGreater(float(before.norm()),1e-8)
+            refined_w,refined_v,report=polish_bordered_null_bases(
+                aa,w,v,keep)
+            self.assertEqual(len(refined_w),2)
+            self.assertEqual(len(refined_v),2)
+            self.assertEqual(report["nullity"],2)
+            self.assertTrue(report["transpose_solve_used"])
+            self.assertGreater(report["pre_null_max_defect"],1e-8)
+            self.assertLess(report["post_null_max_defect"],1e-11)
+            self.assertLess(report["bordered_max_defect"],1e-11)
+            right_null=[e2,e3]
+            left_null=[true_left,e3]
+            for basis,expected,left in ((refined_v,right_null,False),
+                                        (refined_w,left_null,True)):
+                self.assertEqual(len(basis),2)
+                for vector in basis:
+                    # Canonical directions are tested via original
+                    # A/A.T null residual; arbitrary orthogonal basis
+                    # rotations are equally valid.
+                    product=aa.createVecRight() if left else aa.createVecLeft()
+                    keep.append(product)
+                    if left:
+                        aa.multTranspose(vector,product)
+                    else:
+                        aa.mult(vector,product)
+                    self.assertLess(float(product.norm()),1e-11)
+                for i in range(len(basis)):
+                    for j in range(len(basis)):
+                        gij=complex(basis[i].dot(basis[j]))
+                        self.assertLess(
+                            abs(gij-(1. if i==j else 0.)),1e-9)
+            if PETSc.COMM_WORLD.getRank()==0:
+                print(
+                    "PASS_ISSUE43_BORDERED_KERNEL_POLISH "
+                    f"MPI={PETSc.COMM_WORLD.getSize()} "
+                    f"before={report['pre_null_max_defect']:.3e} "
+                    f"after={report['post_null_max_defect']:.3e}",
+                    flush=True)
+        finally:
+            for obj in reversed(keep):
+                obj.destroy()
+            aa.destroy()
+
+    def test_rank_zero_is_noop(self):
+        aa=make_a([(0,0,2.),(1,1,3.),(2,2,4.),(3,3,5.)])
+        try:
+            w,v,report=polish_bordered_null_bases(aa,[],[],[])
+            self.assertEqual(w,[])
+            self.assertEqual(v,[])
+            self.assertEqual(report["nullity"],0)
+            self.assertFalse(report["transpose_solve_used"])
+        finally:
+            aa.destroy()
 
 if __name__=="__main__":
     unittest.main(verbosity=2)
