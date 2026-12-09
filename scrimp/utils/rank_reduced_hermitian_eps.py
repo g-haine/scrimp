@@ -7,10 +7,11 @@ solver. Direct EPS preserves zero eigenvectors of the Hermitian block
 operator H(A)=[0 A; A^T 0], which the SVD.CYCLIC wrapper filters out.
 The FE matrix and eigenvectors remain sparse/distributed PETSc objects.
 
-A nonzero shift MUST be supplied explicitly for this experimental
-method. Its suitability is checked against the observed positive gap;
-there is no physical-model-specific nullity or fixed production shift.
-The enclosing rank-reduced solver retains original KKT/IFunction gates.
+A nonzero shift may be supplied explicitly (historical manual behavior)
+or selected by SCRIMP_DAE_RANK_EPS_SHIFT=auto. Automatic selection performs
+a bounded, spectrum-guided search; the original numerical rank threshold,
+kernel certificates, original KKT/IFunction gates and fail-closed behavior
+are NEVER relaxed. No model-specific nullity, viscosity or shift is used.
 """
 import os
 
@@ -150,14 +151,54 @@ def _eps_requested_sizes(n, cap):
     return result
 
 
-def direct_eps_nullspaces(slepc, matrix, norm, cutoff, cap, keep):
-    """Return left/right distributed PETSc real kernel bases and diagnostics.
+class _UnresolvedEPSGap(Exception):
+    """One converged EPS target did not separate its zeros from positives.
 
-    EPS targets a positive nonzero shift inside a *verified* spectral gap.
-    A positive eigenvalue must be resolved beyond the detected zero modes;
-    the shift must be closer to zero than to that positive eigenvalue.
-    Any ambiguous rank, truncated nullspace or unconverged EPS is rejected.
+    Only this outcome is eligible for another shift. Rank ambiguities,
+    eigensolver failures, insufficient nullity and inaccurate eigenpairs
+    MUST fail closed, not be hidden by further heuristic retries.
     """
+    def __init__(self, eigenvalues, shift, threshold, attempts, gap):
+        self.gap = float(gap)
+        self.shift = float(shift)
+        self.threshold = float(threshold)
+        self.attempts = attempts
+        super().__init__(
+            "Direct Hermitian EPS lacks a complete resolved gap: "
+            f"eigenvalues={eigenvalues}, shift={shift:.9g}, "
+            f"threshold={threshold:.9g}, attempts={attempts}")
+
+
+def _eps_auto_next_shift(previous_shift, rank_threshold, observed_gap):
+    """Bounded positive-shift continuation, guided by a resolved Ritz gap.
+
+    Probe from 16*threshold; if zero eigenvectors are not isolated,
+    reduce to at most half the former shift and a quarter of the
+    smallest observed positive/nonzero Ritz magnitude. Never reduce
+    the rank threshold itself or move ST toward an unbounded zero.
+    Return None when no safely resolvable shift remains.
+    """
+    threshold = float(rank_threshold)
+    shift = float(previous_shift)
+    gap = float(observed_gap)
+    if (not np.isfinite(shift) or not np.isfinite(threshold)
+            or shift <= 0 or threshold <= 0
+            or not np.isfinite(gap) or gap < 0):
+        raise ValueError("Nonfinite automatic EPS shift-search inputs")
+    candidate = shift / 2.
+    if gap:
+        candidate = min(candidate, gap / 4.)
+    # The rank boundary remains >= 10 times farther from a certified
+    # positive eigenvalue than a genuine zero by _check_certificate().
+    # For AUTO alone, 2*threshold is a numerical shift floor, not a
+    # substitute for exact eigenspace and original DAE checks.
+    return candidate if candidate > 2. * threshold else None
+
+
+def _direct_eps_nullspaces_at_shift(
+        slepc, matrix, norm, cutoff, cap, keep, shift):
+    """Compute real left/right EPS null bases at ONE shift, fully certified."""
+
     from scrimp.utils.rank_reduced_distributed import (
         UnsupportedDistributedRankReduction,
         _realify_null_basis, _certify_null_bases, _check_certificate,
@@ -168,7 +209,6 @@ def direct_eps_nullspaces(slepc, matrix, norm, cutoff, cap, keep):
         raise UnsupportedDistributedRankReduction(
             "Hermitian EPS requires a square algebraic Jacobian")
     threshold = max(1e-13, cutoff * norm)
-    shift = eps_shift_option(norm, threshold)
     requested_tol = eps_tolerance_option()
 
     transpose = matrix.copy()
@@ -344,12 +384,89 @@ def direct_eps_nullspaces(slepc, matrix, norm, cutoff, cap, keep):
             }
             break
         if requested == _eps_requested_sizes(n, cap)[-1]:
-            raise UnsupportedDistributedRankReduction(
-                f"Direct Hermitian EPS lacks a complete resolved gap: "
-                f"eigenvalues={eigenvalues}, shift={shift:.9g}, "
-                f"threshold={threshold:.9g}, attempts={attempts}")
+            raise _UnresolvedEPSGap(
+                eigenvalues, shift, threshold, attempts, gap)
 
     if accepted is None:
         raise UnsupportedDistributedRankReduction(
             "Direct Hermitian EPS left/right kernels unresolved")
     return accepted
+
+
+def direct_eps_nullspaces(slepc, matrix, norm, cutoff, cap, keep):
+    """Certified distributed nullspaces with manual or spectrum-guided shift.
+
+    SCRIMP_DAE_RANK_EPS_SHIFT=<float> keeps historical strict manual
+    validation (shift > 10*rank_threshold). With '=auto' we start at
+    16*rank_threshold, move the target down according to the observed
+    Ritz gap, and stop after at most FOUR tested shifts. Neither mode
+    changes cutoff, nullity cap, KKT, tangent, or DAE tolerance.
+    """
+    from scrimp.utils.rank_reduced_distributed import (
+        UnsupportedDistributedRankReduction,
+    )
+
+    threshold = max(1e-13, cutoff * norm)
+    raw = os.environ.get("SCRIMP_DAE_RANK_EPS_SHIFT", "").strip()
+    if raw.lower() != "auto":
+        shift = eps_shift_option(norm, threshold)
+        try:
+            result = _direct_eps_nullspaces_at_shift(
+                slepc, matrix, norm, cutoff, cap, keep, shift)
+        except _UnresolvedEPSGap as exc:
+            raise UnsupportedDistributedRankReduction(str(exc)) from exc
+        result["shift_selection"] = {
+            "mode": "manual",
+            "rank_threshold": float(threshold),
+            "attempted_shifts": [float(shift)],
+        }
+        return result
+
+    # No production/default shift is silently selected. Auto mode is
+    # explicitly requested by the caller and is research-only.
+    shift = min(16. * threshold, float(norm) / 4.)
+    if not np.isfinite(shift) or shift <= 2. * threshold:
+        raise UnsupportedDistributedRankReduction(
+            "Automatic Hermitian EPS shift search: no safe nonzero "
+            f"starting shift; norm={norm:.9g}, threshold={threshold:.9g}")
+    history = []
+    for trial in range(4):
+        try:
+            result = _direct_eps_nullspaces_at_shift(
+                slepc, matrix, norm, cutoff, cap, keep, shift)
+        except _UnresolvedEPSGap as exc:
+            history.append({
+                "shift": float(shift),
+                "smallest_observed_nonzero": float(exc.gap),
+                "eps_attempts": exc.attempts,
+                "result": "no_complete_resolved_gap",
+            })
+            next_shift = _eps_auto_next_shift(
+                shift, threshold, exc.gap)
+            if next_shift is None or trial == 3:
+                break
+            shift = next_shift
+            continue
+        result["shift_selection"] = {
+            "mode": "auto",
+            "rank_threshold": float(threshold),
+            "attempted_shifts": [
+                item["shift"] for item in history] + [float(shift)],
+            "search_history": history,
+            "search_trials": len(history) + 1,
+        }
+        if matrix.getComm().getRank() == 0:
+            print(
+                "ISSUE43_EPS_AUTO_SHIFT "
+                f"selected={shift:.9g} "
+                f"threshold={threshold:.9g} "
+                f"attempted={result['shift_selection']['attempted_shifts']} "
+                f"gap={result['spectral_gap']:.9g}",
+                flush=True)
+        return result
+    raise UnsupportedDistributedRankReduction(
+        "Automatic Hermitian EPS shift search FAILED CLOSED: "
+        f"threshold={threshold:.9g}, norm={norm:.9g}, "
+        f"trials={history}; no certified separation of the zero "
+        "eigenspace. The rank threshold and original DAE gates "
+        "were not relaxed.")
