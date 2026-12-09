@@ -278,3 +278,109 @@ The independent generic EPS/DAE initializer's eventual integration
 into `master` is postponed at the user's request; all current
 tank startup research stays on `research/sloshing-tank`,
 with `[skip ci]`, no GitHub Actions, and no release changes.
+
+## 9 December 2026 — native BDF2 two-substep startup qualified
+
+**User-supplied native results** for the *unchanged* 258-DOF
+viscous PFEM CG2/CG2-DG1 h=0.1 Q9 moving tank with
+`nu=0.001`, BDF2 base `dt=0.002`, final time `T=0.04`,
+strict EPS+MUMPS algebraic initialization, opt-in
+`--bdf-startup-substeps 2`:
+```text
+PASS_OFFLINE_ROTATING_TANK_ANALYTIC_TESTS
+PASS_UNIFIED_OFFLINE_SELF_TESTS (NOT native GetFEM/PETSc)
+TANK_BDF_STARTUP substeps=2 refined_dt=0.001
+                 restored_dt=0.002 t=0.002
+ISSUE43_EPS_POLISH original null defect:
+  1.8847123e-10 -> 7.48294351e-18
+original DAE ||F_a|| = 2.56904819e-13 (<= 1e-11)
+Steps: 21 (0 rejected, 0 Nonlinear solver failures)
+UNIFIED STATUS: PASS_NATIVE_SOLVE_WITH_DIAGNOSTICS
+PASS_SAVED_NATIVE_SOLUTIONS ... cases=1
+```
+
+The actual `bdf_startup_pfem_s2.zip` supplied by the user
+was independently opened, not just inferred from the console.
+Its `native/native_states.npz` contains 22 native genuine
+accepted FE vectors of width 258, all finite, at **exactly**
+`t=[0,0.001,0.002,0.004,...,0.04]`.
+`native/run_configuration.json` records
+`bdf_startup_substeps=2`; `report.json` records
+the original high-index DAE initializer PASS.
+The reference is the separately qualified MPI1 unrefined
+`issue43_viscous_pfem_direct_final_parity/pfem/` with
+the **same** physical system/FE settings/time horizon.
+
+| Accepted-node ledger defect | Original BDF2 | Refined startup s=2 |
+|---|---:|---:|
+| t=0.002 s | -0.694852465759 mJ | -0.231712131405 mJ |
+| t=0.040 s | -1.068846655400 mJ | -0.328674098597 mJ |
+
+Improvements: **66.653%** at the first full physical dt;
+**69.250%** at final time. Maximum relative ledger defect
+falls from `4.77238e-8` to `1.46752e-8`.
+The first refined accepted substep `t=0.001` already
+has ledger defect `-0.173823719726 mJ`.
+The first 0.002-s interval still contributes ~70.5% of
+the final defect (by absolute magnitude).
+
+Other independent native PFEM observations:
+```text
+relative mass drift = 1.054e-15
+max wall relative speed in native FE audit = 1.409e-18 m/s
+max PFEM dissipation-port power identity discrepancy =
+    8.326672684689e-17 W
+max post-first-endpoint BDF2 candidate power defect =
+    6.741830451979e-09 W
+max post-first-endpoint linear-weak-momentum residual =
+    9.345746398992e-12 N*m
+total integrated viscous dissipation = 0.002376034123557 J
+no applied mechanical work
+```
+
+**Important scientific boundary**: the first accepted endpoint
+`t=0.001` has an apparent `0.347707535 W` defect
+if one divides the endpoint difference by its dt.
+That is an **endpoint chord only**; PETSc BDF2 uses an
+internal BE half-stage during its restart, which this saved
+trajectory does not observe. The following actual
+variable-step BDF2 candidate residuals are all <=
+`6.75e-9 W`. Neither candidate is a direct PETSc TS
+internal-stage power certificate. The accepted-node energy
+ledger uses trapezoidal power quadrature, not a fully
+discrete port-Hamiltonian energy identity.
+
+### Faster next experiment: s=4 with a smooth BDF timestep ramp
+
+To avoid the *immediate* ratio
+`dt/(dt/4)=4` (which exceeds the conventional BDF2
+step-ratio zero-stability criterion `1+sqrt(2)≈2.414`),
+research-only `a50e636` now schedules:
+```text
+four accepted dt/4=0.0005 steps: t=0.0005,0.001,0.0015,0.002
+two accepted dt/2=0.001 steps: t=0.003,0.004
+then ordinary dt=0.002 steps:  t=0.006,...,0.04
+```
+Adjacent step ratio <=2, 24 accepted steps and 25 FE
+snapshots, with the original PFEM physics, DAE gates,
+dissipation/energy/wall diagnostics and save schema.
+`TANK_BDF_STARTUP_RAMP` confirms the intermediate dt;
+`TANK_BDF_STARTUP` confirms restoration at `t=0.004`.
+The already-qualified `s=2` schedule is unchanged.
+Source-only regression guards for s=4 and the time-study
+expected output count were updated in `e6159d5` and
+`5a83a8b`. This **s=4 option has not yet been natively
+executed**.
+
+Next run PFEM-only `--bdf-startup-substeps 4` in a fresh
+directory and compare accepted-node ledger defects at
+`t=.002`, `t=.004` and `t=.04` with BOTH s=1 and s=2.
+If s=4 is better without harming original physical/DAE
+gates, run the established `--compare-pfem --wall-audit`
+once for the winning schedule. No new solver,
+parallel output backend or extra research driver needed.
+
+The user's request explicitly defers final generalized
+initializer qualification/master integration. Continue only
+`research/sloshing-tank` and commits `[skip ci]`; do
+not spend GitHub Actions or touch releases/master.
