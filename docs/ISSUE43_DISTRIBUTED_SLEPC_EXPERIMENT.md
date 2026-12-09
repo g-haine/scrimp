@@ -536,3 +536,56 @@ with independent distributed Gram/operator certificates. A bounded
 resolved spectral gap and completeness checks would still be needed;
 no fixed physical nullity or blind use of SVD reason. Keep #43 open
 until native physical and MPI validation.
+
+## 9 December 2026 — root cause of missing SVD triplets; direct EPS prototype
+
+The user reran the small singular 4x4 synthetic test after the EPS
+diagnostic revision. Native result:
+
+```text
+EPS reason=1 iterations=1 converged=8 requested=6
+EPS eigenvalues: 0, -1.3878e-17 (three times), +2, -2, +3, -3
+SVD reason=1 iterations=1 converged=0 requested=3
+```
+
+This precisely identifies a limitation of `SVD.CYCLIC` for recovering
+nullspaces, rather than a failure of the underlying Hermitian EPS
+eigensolver. SLEPc 3.26.1 `SVDSetUp_Cyclic()` limits its available SVD
+subspace to `min(eps.ncv, min(M,N))`; `SVDSolve_Cyclic()` examines
+only the *first* `min(eps.nconv,svd.ncv)` EPS eigenvalues and retains
+only those with strictly positive real part. On this 4x4 singular
+operator the first four values are the four zeros, so **no triplets**
+survive, even though EPS converged to `+2` and `+3` as later
+eigenpairs. Source: SLEPc `src/svd/impls/cyclic/cyclic.c`,
+`SVDSetUp_Cyclic` and `SVDSolve_Cyclic`.
+
+A separate **research-only, MPI=1, tiny synthetic** script
+`sandbox/probe_issue43_direct_eps_kernel.py` now probes EPS directly,
+without `SVD.CYCLIC`. It constructs sparse
+`H(A)=[0 A; A^T 0]` from PETSc `MatNest` converted to AIJ, uses
+Krylov-Schur with `TARGET_MAGNITUDE`, shift-invert/LU/MUMPS and
+`1e-12` EPS tolerance, then checks the raw zero eigenpair residuals,
+the separation from nonzero eigenvalues, and the independent *real*
+ranks of the left/right zero-eigenspace projections against the known
+rank-two example. Inspecting all eight coefficients is permissible
+only for this tiny MPI=1 probe; the eventual generic implementation
+must use distributed PETSc vectors, bounded Gram matrices, operator
+certificates and a reliable rank-completeness criterion.
+
+**The new probe is NOT yet natively qualified** and does not change
+SCRIMP's distributed initializer or defaults. Execute after pulling
+the research branch on the host:
+
+```bash
+cd /work
+python -m py_compile sandbox/probe_issue43_direct_eps_kernel.py
+timeout --signal=TERM --kill-after=5s 90s \
+  mpiexec -n 1 python -u sandbox/probe_issue43_direct_eps_kernel.py
+rc=$?
+echo "Direct EPS probe exit: $rc"
+```
+
+Only if this native gate passes should a model-independent, MPI
+distributed EPS extractor be developed and compared with the
+already-qualified serial physical oracle. No physical 658-DOF rerun
+or MPI2/4 qualification yet; issue #43 remains open.
