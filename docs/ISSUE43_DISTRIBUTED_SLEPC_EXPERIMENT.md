@@ -959,3 +959,62 @@ EPS KKT suite under MPI=1,2,4, stopping on first failure, before
 any new 658-DOF physical attempt. The physical case remains
 `INCOMPLETE_OR_FAILED`, issue #43 remains open, no Actions,
 master or release changes.
+
+## 9 December 2026 — bordered-rate native MPI 1/2/4 and integrated physical follow-up
+
+Native user Docker qualification of research commits through
+`7b7b2ba` succeeded. The new `tests/test_issue43_algebraic_bordered.py`
+suite passed four cases on **each** of MPI=1, MPI=2, MPI=4:
+diagonal rank-deficient `Jaa`, nonnormal with distinct left/right
+kernels, regular `Jaa`, and an **incompatible algebraic RHS negative
+control** (rejected). Compatible bordered solves had zero or
+`4.965e-16` original algebraic residuals; reported gauge error was zero.
+
+The *integrated* `SCRIMP_DAE_RANK_SPECTRAL_ENGINE=eps` + default
+`bordered_mumps` native original-KKT synthetic tests also
+**passed 9/9** under MPI=1/2/4:
+
+| Jaa nullity | MPI=1 | MPI=2 | MPI=4 |
+|---|---:|---:|---:|
+| 2 | 4.436705381e-16 | 7.516079375e-16 | 3.653648254e-16 |
+| 0 | 8.441528768e-17 | 8.441528768e-17 | 8.441528768e-17 |
+| 1 | 4.215742109e-14 | 5.790271248e-13 | 1.243623248e-14 |
+
+Each is an **original**, unreduced augmented KKT residual.
+No original tolerance was changed. The 4/4 source-only Hermitian
+EPS engine tests also passed. Native output prints
+`ISSUE43_EPS_SPECTRAL` and `ISSUE43_EPS_REDUCED_KKT` before
+algebraic reconstruction.
+
+### Physical viscosity semantics for the next comparisons
+
+`sandbox/swe_moving_tank_scrimp.py` has two alternative discretizations
+of **one** viscous dissipative mechanism. The `direct` brick inserts
+`-4*rho*nu*alpha_h*Grad(e_u)*Grad(Test_alpha_u)` directly.
+`pfem` instead introduces algebraic
+`f_r=Grad(e_u)`, `e_r=4*rho*nu*alpha_h*f_r` on a DG space
+and the resistive power `-int e_r*f_r`. PFEM *replaces* the direct
+brick rather than augmenting it. There is no independent normal
+wall-stress boundary brick or a certified complete shell load.
+
+For the first physical EPS attempt and its exact-repeat control,
+`--nu 0 --viscosity-form direct` gives the **inviscid** equations,
+so viscosity cannot explain the earlier `2.70209e-07`
+`Jaa*adot-r` LSQR residual. With `--nu 0 --viscosity-form pfem`,
+viscous stress/power also vanish, **but the PFEM resistive port
+unknowns/constraints remain in the native algebraic DAE**, with a
+different matrix size and potentially different conditioning. Thus
+native direct and PFEM must be qualified separately after the new
+rank-reduced initializer passes the direct physical case; adding
+nonzero physical viscosity merely to regularize the initializer
+would change the model and is not acceptable.
+
+**Next native physical experiment NOT YET RUN:** repeat the original
+inviscid 658-DOF MPI=1 `direct` case in a fresh output directory,
+using the direct EPS spectral engine, experimental shift `1e-4`,
+and default bordered-MUMPS algebraic rate reconstruction. Record
+both pre-reconstruction diagnostic log lines and all original
+KKT/IFunction and BDF physical gates. If it fails, do not claim a
+qualified physical run; inspect the precise failing certificate.
+Only after that, perform MPI2/4 and a distinct viscous/PFEM
+comparison. No master, release or Actions changes.
