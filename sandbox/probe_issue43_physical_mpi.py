@@ -28,7 +28,7 @@ import numpy as np
 from mpi4py import MPI
 
 from swe_moving_tank_scrimp import (Physics, create_scrimp_system,
-                                    save_native_states)
+                                    save_native_states, canonical_viscosity_form)
 
 
 def require(result, condition, message):
