@@ -394,6 +394,7 @@ def render_html_overview(report: dict, graphics: list[str], gifs: list[str]) -> 
         "03_energy_and_mass.png":"Hamiltonian ledger and mass drift",
         "12_spinup_profiles_and_parabola.png":"Flat to parabolic free surface: calculated profiles versus theory",
         "13_spinup_physical_dashboard.png":"Spin-up controller, profile RMS, energy and velocity checks",
+        "18_spinup_tracking_reference.png":"Tracking diagnostic: command, idealized constant-inertia response and actual PFEM angular speed",
         "17_spinup_angular_momentum_ledger.png":"Canonical angular momentum: actual change versus integrated torque minus effort",
         "14_spinup_towards_parabola.gif":"Actual accepted-state fluid profile approaching the predicted parabola",
         "15_spinup_direct_resistive_port_parity.png":"Equivalent viscous representations within PFEM during spin-up",
@@ -1057,6 +1058,30 @@ def _saved_case(folder: Path, label: str) -> dict:
     return {'data':data,'rows':rows,'viscosity_form':label}
 
 
+def spinup_constant_inertia_reference(time, cfg: Physics) -> np.ndarray:
+    """Reference ONLY: closed-loop I_ref*omega_dot = M_ext.
+
+    This neglects the changing fluid inertia and relative-fluid motions.
+    It is NOT a second simulator or a reference solution to the coupled
+    PFEM model; deviations are expected and must NOT be used as hard gates.
+    """
+    if cfg.spinup_target_spin is None:
+        raise ValueError("Constant-inertia reference needs a spin-up command")
+    t=np.asarray(time,dtype=float)
+    if not np.all(np.isfinite(t)) or np.any(t<0):
+        raise ValueError("Reference times must be finite and nonnegative")
+    feedback=float(cfg.spinup_relaxation_time)
+    ramp=float(cfg.spinup_ramp_time)
+    target=float(cfg.spinup_target_spin)
+    if feedback<=0 or ramp<=0:
+        raise ValueError("Spin-up time constants must be positive")
+    if np.isclose(feedback,ramp,rtol=1e-10,atol=0.):
+        # Continuous limit when both time constants coincide.
+        return target*(1.-np.exp(-t/feedback)*(1.+t/feedback))
+    return target*(1.-(feedback*np.exp(-t/feedback)
+                     -ramp*np.exp(-t/ramp))/(feedback-ramp))
+
+
 def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
                            folder: Path, *, no_gifs: bool,
                            gif_frames: int, gif_fps: int) -> tuple[list[str], list[str]]:
@@ -1079,6 +1104,7 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
     u=np.asarray(data["relative_u"],dtype=float)
     omega=np.asarray(data["omega"],dtype=float)
     command=np.asarray(data["spinup_command_omega"],dtype=float)
+    ideal_spin=spinup_constant_inertia_reference(t,cfg)
     torque=np.asarray(data["spinup_torque_Nm"],dtype=float)
     rms=np.asarray(data["spinup_profile_rms_current_parabola_m"],dtype=float)
     rms_target=np.asarray(data["spinup_profile_rms_target_parabola_m"],dtype=float)
@@ -1116,9 +1142,10 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
 
     fig,axs=plt.subplots(3,2,figsize=(14,11),sharex=True,
                          constrained_layout=True)
-    axs[0,0].plot(t,omega,label="ω calculé")
-    axs[0,0].plot(t,command,ls="--",label="Consigne ω_cmd(t)")
-    axs[0,0].axhline(cfg.spinup_target_spin,ls=":",label="Cible finale")
+    axs[0,0].plot(t,omega,label="ω calculé (modèle couplé PFEM)")
+    axs[0,0].plot(t,command,ls="--",label="Consigne instantanée")
+    axs[0,0].plot(t,ideal_spin,ls="-.",label="Réponse à inertie constante")
+    axs[0,0].axhline(cfg.spinup_target_spin,ls=":",label="Cible asymptotique")
     axs[0,0].set(ylabel="Vitesse angulaire [rad/s]",title="Montée en rotation")
     axs[0,0].legend(fontsize=8)
     axs[0,1].plot(t,torque,label="Couple extérieur effectivement appliqué")
@@ -1145,6 +1172,38 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
                  fontsize=14)
     second="13_spinup_physical_dashboard.png"
     fig.savefig(folder/second,dpi=160);plt.close(fig)
+
+    # The discrepancy observed at finite time is a known feature of a
+    # finite time-constant torque feedback, NOT automatically a physics
+    # or DAE failure. Plot each of the three distinct tracking errors.
+    fig,ax=plt.subplots(3,1,figsize=(11,10),sharex=True,
+                        constrained_layout=True)
+    ax[0].plot(t,command,label="Consigne commandée ω_cmd(t)")
+    ax[0].plot(t,ideal_spin,ls="-.",label="Réponse idéale à I_ref constant")
+    ax[0].plot(t,omega,label="Vitesse réelle issue de PFEM")
+    ax[0].axhline(cfg.spinup_target_spin,ls=":",label="Cible t → ∞")
+    ax[0].set(ylabel="ω [rad/s]",
+              title="Consigne et réponse au couple extérieur : trois objets distincts")
+    ax[0].legend(fontsize=9)
+    ax[1].plot(t,command-omega,
+               label="Erreur de suivi instantanée ω_cmd - ω")
+    ax[1].plot(t,cfg.spinup_target_spin-omega,ls="--",
+               label="Écart à la cible finale Ω - ω")
+    ax[1].set(ylabel="Écart angulaire [rad/s]",
+              title="Retard lié aux constantes de temps choisies")
+    ax[1].legend(fontsize=9)
+    ax[2].plot(t,omega-ideal_spin,
+               label="PFEM - référence simplifiée à inertie constante")
+    ax[2].axhline(0,ls=":",lw=1)
+    ax[2].set(ylabel="Écart [rad/s]",xlabel="Temps [s]",
+              title="Effet du couplage fluide-cuve (non nul et attendu)")
+    ax[2].legend(fontsize=9)
+    for axes in ax: axes.grid(alpha=.3)
+    fig.suptitle("La réponse idéale n'est PAS une solution exacte du modèle couplé",
+                 fontsize=13)
+    tracking_figure="18_spinup_tracking_reference.png"
+    fig.savefig(folder/tracking_figure,dpi=160);plt.close(fig)
+
     # Canonical global angular momentum must account for the angular
     # co-energy term -e_theta. This is a TRAPEZOIDAL diagnostic, not a
     # PETSc stage derivative or a spurious demand for exact conservation.
@@ -1168,7 +1227,7 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
     for axes in ax:axes.grid(alpha=.3)
     momentum_figure="17_spinup_angular_momentum_ledger.png"
     fig.savefig(folder/momentum_figure,dpi=160);plt.close(fig)
-    files=[first,second,momentum_figure]
+    files=[first,second,tracking_figure,momentum_figure]
     gifs=[]
     if not no_gifs:
         frames=np.unique(np.linspace(0,len(t)-1,
