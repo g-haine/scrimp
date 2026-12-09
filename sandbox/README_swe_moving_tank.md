@@ -956,3 +956,56 @@ media offline using
 --output-dir sandbox/outputs/swe_moving_tank/spinup_parabola_2s_20261209_213058`
 after updating the research branch; the original
 numeric archive remains unchanged.
+
+## 9 Dec 2026 — dissipation-identity plotting readability
+
+The historical `04_resistive_port_power.png` plotted four
+independently evaluated, nearly identical native GetFEM
+viscous powers as full-length opaque curves on ONE axis:
+
+- `P_diss_gradient_W = int 4*rho*nu*alpha_h*(Grad(e_u))²`;
+- `P_diss_port_W = int e_r*f_r`;
+- `P_diss_constitutive_W = int 4*rho*nu*alpha_h*f_r²`;
+- `P_diss_weak_gradient_W = int e_r*Grad(e_u)`.
+
+Their coincidence is a desirable **resistive-port
+constitutive/weak identity**, but the original overplot
+made it impossible to see which independent evidence
+was available or how close the identities actually were.
+
+The existing `sandbox/swe_moving_tank_media.py`
+now generates **two coordinated panels** under the SAME
+`04_resistive_port_power.png` path. Upper: absolute
+native dissipative power (mW), single full reference
+trace plus distinct real-sample coloured markers for
+the three independent port/constitutive/weak integrals.
+Lower: **signed** differences
+`P_port-P_gradient`,
+`P_constitutive-P_gradient` and
+`P_weak-P_gradient` **in W**, with their maximum
+absolute discrepancies annotated. The *original*
+GetFEM numbers and times are used, with NO graphical
+vertical shifts, altered data, divide-by-zero near
+the initial vanishing power or fake separation. The
+original one-panel gradient-only display remains
+available for a direct-viscosity-only archive.
+
+A source-only self-test in the already-existing
+`sandbox/swe_moving_tank_tests.py` exercises
+known synthetic signed differences of both signs,
+exact identities, nonfinite rejection, and generated
+`04_resistive_port_power.png`. No physical simulation,
+DAE, source archive, numerical acceptance gate,
+GitHub Action, master or release is modified. After
+`git pull`, regenerate this figure/HTML **from the
+saved output**:
+```bash
+python sandbox/swe_moving_tank_tests.py --self-test
+MPLBACKEND=Agg python sandbox/swe_moving_tank_media.py \
+    --output-dir \
+    sandbox/outputs/swe_moving_tank/spinup_parabola_2s_20261209_213058 \
+    --gif-frames 64 --gif-fps 12
+```
+The figure is a **native finite-element dissipation
+identity**, NOT proof of a discrete BDF2 chain rule or
+an exact PETSc internal-stage energy identity.
