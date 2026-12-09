@@ -1292,3 +1292,86 @@ Full MPI2/4 physical diagnostic recomputation, PFEM (nu=0 and nu>0),
 a spectral-shift policy and eventually one stable spectral engine
 are still open. Keep issue #43 open; only research branch,
 `[skip ci]`; no master, release, or GitHub Actions changes.
+
+## 9 December 2026 — MPI FE parity completed; lazy Interval mesh output and integration decision
+
+The user reran the source-only parity and unified native-state archive
+regressions: **11/11 PASS**, including roundtrip NPZ `time,z`,
+list/ndarray inputs, invalid data and no overwrite. The user's
+native physical MPI parity runs also passed under MPI=1/2/4:
+full accepted FE replicas were bitwise identical *within* each MPI
+run, and the maximum full FE coefficient difference versus the
+qualified serial `native_states.npz` was 0, 7.27595761e-12 and
+1.26234578e-11, respectively, over 5 x 658 accepted coefficients.
+All native DAE/BDF gates were previously accepted.
+
+### Avoiding useless `rank_00X/mesh` folders
+
+The existing tank driver created these folders via
+`sys.get_output_path("mesh",create=True)` before constructing
+an `Interval` GetFEM mesh **entirely in memory**. No `.msh`
+file is written for this geometry. The user-supplied MPI ZIP
+contains empty `rank_00X/mesh/` directory entries.
+
+Research-only `4686e4b` changes the driver's
+`set_tank_domain()` call to
+`sys.get_output_path("mesh",create=False)`. Existing SCRIMP
+`example_output.output_folder` is lazy when `create=False`;
+`scrimp.utils.mesh.Interval` never calls the file-based
+`_mesh_file()`, while Gmsh-based geometries still create a
+folder when an actual `.msh` is needed. No mesh/FE/solver
+mathematics changes. The test is added to the **existing**
+`tests/test_issue43_physical_state_parity.py` in
+`d72c2e5`, avoiding a new test harness. These *two new
+tests* are pending native execution; the previous 11 tests
+passed before the added mesh checks. Do not remove or
+overwrite previously saved scientific evidence.
+
+### Integration decision — generic core versus research driver
+
+Research branch `research/sloshing-tank` already contains an
+**opt-in** generic SCRIMP algebraic initializer:
+`rank_reduced_distributed.py`,
+`rank_reduced_hermitian_eps.py`,
+`rank_reduced_algebraic_bordered.py`, connected through
+`sparse_index_reduced_dae.py`. The user independently
+qualified the MPI1/2/4 synthetic nullities 0,1,2, nonnormal
+matrices, incompatible RHS rejection, the actual 658-DOF
+inviscid physical DAE/BDF solve, and full FE trajectory parity.
+The original DAE/KKT/IFunction and BDF thresholds were unchanged.
+
+A direct comparison with `master` confirms the **three
+new generic modules are not present on `master`**. Do not
+merge the *entire* research branch: it contains an independent
+moving-tank experimental physical driver and unrelated research
+scaffolding, explicitly out of SCRIMP's distribution scope.
+
+**Ready for an isolated, opt-in generic integration candidate**
+after focused local regression, without any tank files.
+**NOT yet qualified as a universal default**, because:
+(1) `SCRIMP_DAE_RANK_EPS_SHIFT` remains mandatory; there is no
+model-independent automatic shift or robust fail-closed
+fallback;
+(2) bounded interior-EPS spectral completeness is a numerical
+criterion and requires further adversarial tests
+(near-cutoff, clustered singular values, nullity exceeding cap,
+non-normal scaling and small/large FE layouts);
+(3) generic nonlinear/index-1 and qualified index-2,
+time-dependent, varying mesh/order cases must be tested with
+the existing SCRIMP DAE suite on MPI 1/2/4, with baseline
+non-regressions. A code-path-only source test is not a native
+solver qualification;
+(4) simplify experimental SVD/LSQR routing only after the
+single EPS-based algorithm has the above production behavior.
+
+The direct-versus-PFEM viscous/nonviscous *tank* comparisons
+and full physical MPI wall/energy reports remain separate
+research qualification objectives; they are not prerequisites
+for making an explicitly experimental **model-independent**
+core API available, but are desirable before claiming
+universal physical validation.
+
+Continue qualification locally, not through GitHub Actions;
+keep #43 open; preserve `master`, releases and the documented
+separation between generic SCRIMP algorithms and the ongoing
+sloshing-tank research.
