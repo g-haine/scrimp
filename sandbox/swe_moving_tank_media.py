@@ -63,7 +63,8 @@ def plot_report_figures(data: dict[str, np.ndarray], cfg: Physics,
     fig, axs = plt.subplots(2, 1, figsize=(11, 7), sharex=True,
                             constrained_layout=True)
     axs[0].plot(t, E - E[0], label="Energy change H(t)-H(0)")
-    axs[0].plot(t, work - loss, label="Mechanical work - viscous loss")
+    axs[0].plot(t, work - loss, linestyle="--", linewidth=1.8,
+                label="Mechanical work - viscous loss")
     axs[0].set(ylabel="Energy [J]", title="Physical energy budget")
     axs[0].legend()
     axs[1].plot(t, ledger / scaleE, label="Energy ledger defect / |H(0)|")
