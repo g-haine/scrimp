@@ -89,21 +89,47 @@ def main():
         svd.solve()
         reason = int(svd.getConvergedReason())
         count = int(svd.getConverged())
-        print(f"SVD result: reason={reason} iterations={svd.getIterationNumber()} "
+        eps = svd.getCyclicEPS()
+        eps_reason = int(eps.getConvergedReason())
+        eps_count = int(eps.getConverged())
+        print("=== RAW EPS VS FILTERED SVD ===", flush=True)
+        print(f"EPS reason={eps_reason} iterations={eps.getIterationNumber()} "
+              f"converged={eps_count} requested={eps.getDimensions()[0]}",
+              flush=True)
+        eigenvalues = []
+        for i in range(eps_count):
+            value = complex(eps.getEigenvalue(i))
+            eigenvalues.append(value)
+            print(f"EPS lambda[{i}]={value.real:.17g}{value.imag:+.17g}j",
+                  flush=True)
+        print(f"SVD reason={reason} iterations={svd.getIterationNumber()} "
               f"converged={count} requested=3", flush=True)
         left, right = a.createVecLeft(), a.createVecRight()
         try:
             for i in range(min(count, 3)):
                 sigma = float(svd.getSingularTriplet(i, left, right))
-                print(f"sigma[{i}]={sigma:.17g}", flush=True)
+                print(f"SVD sigma[{i}]={sigma:.17g}", flush=True)
         finally:
             left.destroy()
             right.destroy()
+
+        # In CYCLIC, EPS sees eigenvalues of H(A), whereas the SVD
+        # wrapper keeps only those with strictly positive real part.
+        # This is deliberately a diagnostic, NOT an acceptance gate
+        # for zero-singular-value recovery or a production rank test.
+        print("EPS positive-real eigenvalues =",
+              sum(value.real > 0. for value in eigenvalues), flush=True)
+        print("EPS nonpositive-real eigenvalues =",
+              sum(value.real <= 0. for value in eigenvalues), flush=True)
+        if eps_reason <= 0 or eps_count == 0:
+            print("FAIL_ISSUE43_EPS_EIGENPAIRS_UNRESOLVED", flush=True)
+            raise SystemExit(2)
+        print("PASS_ISSUE43_EPS_EIGENPAIRS_AVAILABLE", flush=True)
         if reason <= 0 or count < 3:
-            print("FAIL_ISSUE43_USER_EPS_SOLVE (setup succeeded; spectrum unresolved)",
+            print("UNRESOLVED_ISSUE43_SVD_TRIPLETS (do not use as nullspace proof)",
                   flush=True)
-        else:
-            print("PASS_ISSUE43_USER_EPS_SOLVE", flush=True)
+            raise SystemExit(2)
+        print("PASS_ISSUE43_USER_EPS_SOLVE", flush=True)
     finally:
         svd.destroy()
         a.destroy()
