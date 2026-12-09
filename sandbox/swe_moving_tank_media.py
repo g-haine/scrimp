@@ -406,29 +406,44 @@ def write_wall_history_gif(rows: list[dict], folder: Path, *, max_frames: int=48
 
     t = np.asarray([float(r['t']) for r in rows])
     def c(k): return np.asarray([float(r[k]) for r in rows])
-    columns = [('F_hydro_on_tank_N', 'Hydrostatic candidate'),
-               ('Y_weak_sum_N', 'Weak multiplier sum'),
-               ('n_tau_grad_L_N', 'Normal viscous L'),
-               ('n_tau_grad_R_N', 'Normal viscous R')]
-    fig,ax=plt.subplots(figsize=(11,6),constrained_layout=True)
+    # Use different axes for the ~11 kN left/right pressure amplitudes
+    # and their ~0 N signed resultant; do not animate a "missing"
+    # hydrostatic line buried at zero under a +/-1 N viscous scale.
+    fig,axs=plt.subplots(2,1,figsize=(11,8),sharex=True,
+                         constrained_layout=True)
+    pL,pR=c("p_hydro_L_N"),c("p_hydro_R_N")
+    l,r=plot_hydrostatic_wall_magnitudes(axs[0],t,pL,pR)
     artists=[]
-    for key,label in columns:
+    for line,values in ((l,pL/1000.),(r,pR/1000.)):
+        marker,=axs[0].plot([t[0]],[values[0]],marker='o',
+                            ls='None',markersize=7,zorder=6,
+                            markerfacecolor='white',
+                            markeredgecolor=line.get_color())
+        artists.append((marker,values))
+    columns = [
+        ('n_tau_grad_L_N', 'Normal viscous L', 'C2', '-'),
+        ('n_tau_grad_R_N', 'Normal viscous R', 'C3', '-'),
+        ('Y_weak_sum_N', 'Weak multiplier sum', 'C1', '--'),
+        ('F_hydro_on_tank_N', 'Net hydrostatic p_R - p_L', 'C0', ':'),
+    ]
+    for key,label,color,style in columns:
         y=c(key)
-        line,=ax.plot(t,y,label=label)
-        marker,=ax.plot([t[0]],[y[0]],marker='o',linestyle='None',
-                        color=line.get_color())
+        line,=axs[1].plot(t,y,label=label,color=color,ls=style)
+        marker,=axs[1].plot([t[0]],[y[0]],marker='o',ls='None',
+                             markerfacecolor='white',
+                             markeredgecolor=line.get_color(),zorder=5)
         artists.append((marker,y))
-    cursor=ax.axvline(t[0],linestyle=':',color='gray')
-    ax.set(title='Native wall terms — NO certified total force',
-           xlabel='Time [s]', ylabel='Separate contributions [N]')
-    ax.legend(loc='best',fontsize=9);ax.grid(alpha=0.25)
+    cursors=[ax.axvline(t[0],ls=':',color='gray') for ax in axs]
+    axs[1].set(title='Signed wall terms — NOT a certified total load',
+               xlabel='Time [s]', ylabel='Separate contributions [N]')
+    axs[1].legend(loc='best',fontsize=8);axs[1].grid(alpha=0.25)
     ttl=fig.suptitle('')
     frames=np.unique(np.linspace(0,len(t)-1,num=min(len(t),max_frames),dtype=int))
     def update(i):
-        cursor.set_xdata([t[i],t[i]])
+        for cursor in cursors:cursor.set_xdata([t[i],t[i]])
         for marker,y in artists:marker.set_data([t[i]],[y[i]])
         ttl.set_text(f'Accepted native state {i} • t={t[i]:.5g} s')
-        return [cursor,ttl]+[m for m,_ in artists]
+        return cursors+[ttl]+[m for m,_ in artists]
     movie=animation.FuncAnimation(fig,update,frames=frames,interval=1000/fps,
                                   blit=False,repeat=True)
     name='03_wall_contributions_native.gif'
