@@ -38,13 +38,31 @@ def _build_operator(case):
     return a
 
 
-def _extract_half(eigenvector, a, offset, side):
-    """MPI VecScatter: H-layout -> the specified native A vector layout."""
+def _extract_half(eigenvector, a, block_is, side):
+    """MPI VecScatter: actual MatNest global block IS -> native A layout.
+
+    MatNest default global block ordering is rank-interleaved in MPI.
+    Never assume that left and right halves occupy global [0,n),[n,2n).
+    Each block IS lists the locally owned global H(A) indices in its
+    native A vector order; convert it to an independent scatter IS.
+    """
     result = a.createVecLeft() if side == "left" else a.createVecRight()
     lo, hi = result.getOwnershipRange()
     indices = np.arange(lo, hi, dtype=PETSc.IntType)
     comm = a.getComm()
-    source = PETSc.IS().createGeneral(indices + offset, comm=comm)
+    block_indices = np.array(block_is.getIndices(), dtype=PETSc.IntType,
+                             copy=True)
+    if len(block_indices) != len(indices):
+        result.destroy()
+        raise RuntimeError(
+            f"MatNest {side} IS/native A local size disagreement: "
+            f"{len(block_indices)} != {len(indices)}")
+    if len(block_indices) and (
+            np.min(block_indices) < 0
+            or np.max(block_indices) >= eigenvector.getSize()):
+        result.destroy()
+        raise RuntimeError(f"MatNest {side} IS contains invalid H indices")
+    source = PETSc.IS().createGeneral(block_indices, comm=comm)
     destination = PETSc.IS().createGeneral(indices, comm=comm)
     scatter = None
     try:
@@ -104,6 +122,10 @@ def run_case(case):
         nest = PETSc.Mat().createNest([[None, a], [at, None]],
                                       comm=a.getComm())
         nest.assemble()
+        _, nest_column_iss = nest.getNestISs()
+        # The column block IS indices are in the same global layout as
+        # the PETSc eigenvectors of H and preserve native block ordering.
+        # Rank-local [0,4),[4,8) offsets are wrong for distributed MatNest.
         h = nest.convert("aij")
         if h.getSize() != (8, 8):
             raise AssertionError(f"Wrong Hermitian shape: {h.getSize()}")
@@ -142,6 +164,7 @@ def run_case(case):
         null_eigenvalues = []
         nonzero_eigenvalues = []
         raw_left, raw_right = [], []
+        full_zero_modes = []
         skipped_left = skipped_right = 0
         try:
             for i in range(count):
@@ -155,9 +178,17 @@ def run_case(case):
                                        f"lambda={lam}, defect={defect}")
                 if abs(lam) < 1e-9:
                     null_eigenvalues.append(lam)
-                    left = _extract_half(x, a, 0, "left")
+                    for old_mode in full_zero_modes:
+                        overlap = abs(complex(x.dot(old_mode)))
+                        if not np.isfinite(overlap) or overlap > 1e-8:
+                            raise RuntimeError(
+                                f"EPS zero eigenmodes are not orthogonal: "
+                                f"overlap={overlap:.9g}")
+                    full_zero_modes.append(x.copy())
+                    keep.append(full_zero_modes[-1])
+                    left = _extract_half(x, a, nest_column_iss[0], "left")
                     keep.append(left)
-                    right = _extract_half(x, a, 4, "right")
+                    right = _extract_half(x, a, nest_column_iss[1], "right")
                     keep.append(right)
                     left_norm = float(left.norm())
                     right_norm = float(right.norm())
