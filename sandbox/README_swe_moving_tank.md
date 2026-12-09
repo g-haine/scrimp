@@ -693,3 +693,69 @@ energy preservation from these figures.
 All changes on `research/sloshing-tank` with `[skip ci]`.
 The generic initializer's final qualification/master integration
 remains postponed as requested.
+
+## 9 December 2026 — high-viscosity flat-rest EPS shift diagnostic (not a physics failure)
+
+The user's first native **flat-rest, torque-controlled spinup** was
+run with `nu=0.02`, `--viscosity-form resistive_port`,
+`--spinup-target-spin 0.8`, `T=2.0`, `dt=0.002`,
+`--bdf-startup-substeps 4`, `MPI=1`, CG2/CG2-DG1,
+Q9, `mesh_size=0.1`, EPS shift `2e-6` and rank
+relative cutoff `1e-10`. **This attempt FAILED CLOSED before
+BDF2 began** (inside the optional issue43 experimental
+Hermitian EPS spectral zero-space discovery), *not* on
+Hamiltonian physics, forcing or dissipation. The actual
+uploaded failed `spinup_parabola_s4_20261209_211425.zip`
+contains just a failure `report.json`; no
+`native_states.npz`/ `fields.npz` or numerical media can
+legitimately be reconstructed. Source compile + all existing
+offline tests, including synthetic PNG/GIF generation, PASS.
+
+The user's original native log reported for the Hermitian
+`H(Jaa)`: four eigenvalues ~`1e-20` (consistent with
+`nullity(Jaa)=2`), first observed nonzero eigenvalue
+`1.7713916260971157e-6`, and numerical rank threshold
+`1.00124157e-7`. The spectral shift `2e-6` is *larger*
+than that first nonzero eigenvalue and violates the
+existing EPS zero-target completeness gate
+`gap > 2*shift`. Furthermore, the current experimental
+routine requires `shift > 10 * threshold`: with
+the old threshold that inequality **precludes** any shift
+strictly below `gap/2` (available window empty).
+This is a numerical EPS target-selection problem for a
+NEW viscosity parameter, not evidence that the spinup
+torque/energy model has failed.
+
+**First narrowly-scoped retry, with STRICTER (not relaxed)
+rank cutoff and smaller shift, leaving the generic
+initializer's source and ALL original nonlinear/KKT/DAE
+accuracy checks unchanged:**
+```bash
+export SCRIMP_DAE_RANK_RELATIVE_CUTOFF=2e-11
+export SCRIMP_DAE_RANK_EPS_SHIFT=4e-7
+```
+For the observed matrix-norm scale this implies
+`rank_threshold≈2.00248314e-8`,
+`10*rank_threshold≈2.00248314e-7<4e-7`,
+and `2*shift=8e-7<1.77139163e-6`.
+The original four zero values remain vastly below the
+new *stricter* threshold. This is a **spectrum-derived
+candidate only**; the EPS extraction, left/right rank
+certificates, MUMPS polishing, original KKT, original
+DAE initialization, actual BDF solve and saved-state
+physical/media gates must **all** pass natively before
+we claim a qualified trajectory. No solver tolerance
+has been relaxed. For a cost-efficient first check use
+a **fresh output directory**, otherwise keep the exact
+same physical configuration but start with
+`--final-time 0.04` or `--final-time 0.1` before
+the full 2-s run.
+
+Separately, a direct-weak-viscosity spinup with the
+previously qualified EPS shift may isolate the new
+time-dependent torque from the resistive-port spectral
+change; it is NOT interchangeable physical evidence
+for the resistive-port configuration. Do not silently
+reinterpret or delete the original failed run. The
+automatic generic EPS target selection and final
+master integration remain deferred as requested.
