@@ -104,6 +104,53 @@ def plot_hydrostatic_wall_magnitudes(ax, t, left_N, right_N):
     return l,r
 
 
+def viscous_power_identity_series(rows: list[dict]) -> dict:
+    """Compare native GetFEM viscous-power identities without altering data.
+
+    Use *signed absolute* errors in W, relative only to the common MAXIMUM
+    power over the entire run (never divide by P(t) near the initial zero).
+    The result is a visualization diagnostic, NOT a new acceptance gate.
+    """
+    if not rows:
+        raise ValueError("Empty viscous-power history")
+    def values(name):
+        try:
+            result=np.asarray([float(row[name]) for row in rows],dtype=float)
+        except (KeyError,ValueError,TypeError) as exc:
+            raise ValueError(f"Missing/non-numeric viscous identity {name}") from exc
+        if not np.all(np.isfinite(result)):
+            raise ValueError(f"Nonfinite viscous-power identity {name}")
+        return result
+
+    t=values("t")
+    if t.size>1 and not np.all(np.diff(t)>0):
+        raise ValueError("Non-increasing native viscous-power timestamps")
+    reference=values("P_diss_gradient_W")
+    names=(
+        ("P_diss_port_W", "Port résistif : ∫eᵣfᵣ"),
+        ("P_diss_constitutive_W", "Loi constitutive : ∫4ρναfᵣ²"),
+        ("P_diss_weak_gradient_W", "Forme faible : ∫eᵣ∂ξeᵤ"),
+    )
+    has_port="P_diss_port_W" in rows[0]
+    if not has_port and any(
+            key in row for row in rows for key,_ in names):
+        raise ValueError("Incomplete recorded resistive-port identity")
+    compared={key:values(key) for key,_ in names} if has_port else {}
+    differences={key:curve-reference for key,curve in compared.items()}
+    norm=float(max(np.max(np.abs(reference)),
+                   *(np.max(np.abs(curve)) for curve in compared.values())))
+    max_abs={key:float(np.max(np.abs(delta)))
+             for key,delta in differences.items()}
+    return {
+        "time":t, "reference":reference,
+        "compared":compared, "differences_W":differences,
+        "max_abs_errors_W":max_abs, "reference_power_scale_W":norm,
+        "relative_max_errors":{
+            key:(error/norm if norm else 0.)
+            for key,error in max_abs.items()},
+    }
+
+
 def visualize_wall_and_power(rows: list[dict], folder: Path, label: str) -> list[str]:
     """Four annotated native-history PNGs for team review."""
     import matplotlib
@@ -119,19 +166,64 @@ def visualize_wall_and_power(rows: list[dict], folder: Path, label: str) -> list
                            for v in values], dtype=float)
     names = []
 
-    fig, ax = plt.subplots(figsize=(11, 5), constrained_layout=True)
-    ax.plot(t, col("P_diss_gradient_W"), label=r"Direct gradient: $4\rho\nu\alpha u_\xi^2$")
-    if "P_diss_port_W" in rows[0]:
-        for k, lab in (("P_diss_port_W", r"Resistive port $\int e_r f_r$"),
-                       ("P_diss_constitutive_W", r"Constitutive $\int 4\rho\nu\alpha f_r^2$"),
-                       ("P_diss_weak_gradient_W", r"Weak $\int e_r\,\partial_\xi e_u$")):
-            ax.plot(t, col(k), linestyle="--", label=lab)
-    ax.set(title=f"{label}: native FE viscous power (nonnegative)",
-           xlabel="Time [s]", ylabel="Dissipation [W]")
-    ax.grid(alpha=0.25)
-    ax.legend(loc="best", fontsize=9)
+    # Four FE evaluations nearly coincide: drawing all as opaque lines
+    # hides three of them. Separate the physical power from the *signed*
+    # numerical identity defects, with their TRUE values and units.
+    identity=viscous_power_identity_series(rows)
+    port_labels=(
+        ("P_diss_port_W", r"Port résistif $\int e_r f_r$", "C1", "o"),
+        ("P_diss_constitutive_W", r"Constitutive $\int 4\rho\nu\alpha f_r^2$", "C2", "s"),
+        ("P_diss_weak_gradient_W", r"Faible $\int e_r\,\partial_\xi e_u$", "C3", "^"),
+    )
+    if identity["compared"]:
+        fig,axs=plt.subplots(2,1,figsize=(12,8),sharex=True,
+                             constrained_layout=True,
+                             gridspec_kw={"height_ratios":[1.35,1]})
+    else:
+        fig,main_ax=plt.subplots(figsize=(11,5),constrained_layout=True)
+        axs=[main_ax]
+    axs[0].plot(t,1e3*identity["reference"],color="C0",lw=2.2,
+                label=r"Gradient $\int 4\rho\nu\alpha(\partial_\xi e_u)^2$")
+    for idx,(key,display,color,marker) in enumerate(port_labels):
+        if key not in identity["compared"]:
+            continue
+        # Sparse markers WITHOUT vertical offsets: the actual equality is
+        # visible as markers on the single reference trajectory.
+        vals=identity["compared"][key]
+        mark_idx=np.arange(idx,len(t),max(1,len(t)//16))
+        axs[0].plot(t,1e3*vals,color=color,ls="None",
+                    marker=marker,markevery=mark_idx,
+                    markersize=4.2,markerfacecolor="white",zorder=4+idx,
+                    label=display+" (points)")
+    axs[0].set(title=f"{label} : dissipation native GetFEM (quatre évaluations)",
+               ylabel="Puissance dissipée [mW]")
+    axs[0].grid(alpha=0.25)
+    axs[0].legend(loc="best",fontsize=8,ncol=1)
+    if identity["compared"]:
+        ax=axs[1]
+        for idx,(key,display,color,marker) in enumerate(port_labels):
+            delta=identity["differences_W"][key]
+            # No artificial vertical shifts. Sparse marker indices differ
+            # so exact coincidences can still be noticed.
+            mark_idx=np.arange(idx,len(t),max(1,len(t)//16))
+            ax.plot(t,delta,color=color,lw=1.1,ls=("--","-.",":")[idx],
+                    marker=marker,markevery=mark_idx,markersize=4,
+                    markerfacecolor="white",label=display+" − gradient")
+        ax.axhline(0,color="black",ls=":",lw=1,alpha=0.5)
+        ax.ticklabel_format(axis="y",style="sci",scilimits=(-2,2))
+        summary="Écarts max |ΔP| [W] : "+ "  |  ".join(
+            f"{name.split('_')[2]}={identity['max_abs_errors_W'][name]:.2e}"
+            for name,_,_,_ in port_labels)
+        ax.text(.01,.03,summary,transform=ax.transAxes,
+                ha="left",va="bottom",fontsize=8,
+                bbox={"facecolor":"white","edgecolor":"none","alpha":0.86})
+        ax.set(title="Écarts signés à l'évaluation par gradient (sans décalage graphique)",
+               ylabel="Δ puissance [W]")
+        ax.legend(loc="best",fontsize=8)
+        ax.grid(alpha=.25)
+    axs[-1].set_xlabel("Temps [s]")
     name = "04_resistive_port_power.png"
-    fig.savefig(folder/name, dpi=160); plt.close(fig); names.append(name)
+    fig.savefig(folder/name, dpi=170); plt.close(fig); names.append(name)
 
     fig, axs = plt.subplots(2, 1, figsize=(11, 7.5), sharex=True, constrained_layout=True)
     h = col("H_native_J")
