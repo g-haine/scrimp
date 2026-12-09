@@ -565,9 +565,8 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
             keep.extend(ww)
         kv,_=_check_certificate(sv,norm,cutoff,cap)
         kw,_=_check_certificate(st,norm,cutoff,cap)
-        if kv!=kw:
-            raise UnsupportedDistributedRankReduction(
-                f"Left/right SLEPc nullities differ: {kw} != {kv}")
+        # CYCLIC can report different counts of redundant complex zero modes
+        # for Jaa and its transpose. Compare real independent bases below.
         raw_v=[vv[i] for i,value in enumerate(sv) if value<threshold]
         raw_w=[ww[i] for i,value in enumerate(st) if value<threshold]
         # SLEPc CYCLIC can return COMPLEX nullspace vectors for a real
