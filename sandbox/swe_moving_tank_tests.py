@@ -265,6 +265,47 @@ def test_spinup_synthetic_evidence() -> None:
         assert "06_wall_terms_not_total_force.png" in wall_files
         for wall_file in wall_files:
             assert (folder/wall_file).stat().st_size>1000
+        # The four native viscous power formulas are often visually
+        # identical. Independently validate SIGNED differences at their
+        # true magnitudes (never invent vertical offsets or relative
+        # percentages from P(t=0)=0), plus exact-identity behavior.
+        port_rows=[]
+        for i,row in enumerate(wall_rows):
+            r=dict(row)
+            p=r["P_diss_gradient_W"]
+            r["P_diss_port_W"]=p+(i*1e-10)
+            r["P_diss_constitutive_W"]=p-(i*2e-10)
+            r["P_diss_weak_gradient_W"]=p+(i*3e-10)
+            r["P_er_relative_W"]=0.
+            port_rows.append(r)
+        identities=viscous_power_identity_series(port_rows)
+        assert np.isclose(identities["reference_power_scale_W"],.001)
+        np.testing.assert_allclose(
+            identities["differences_W"]["P_diss_port_W"],
+            np.asarray([0.,1e-10,2e-10]),rtol=0.,atol=1e-19)
+        np.testing.assert_allclose(
+            identities["differences_W"]["P_diss_constitutive_W"],
+            np.asarray([0.,-2e-10,-4e-10]),rtol=0.,atol=1e-19)
+        np.testing.assert_allclose(
+            identities["differences_W"]["P_diss_weak_gradient_W"],
+            np.asarray([0.,3e-10,6e-10]),rtol=0.,atol=1e-19)
+        power_figs=visualize_wall_and_power(port_rows,folder,
+                                             "resistive_port synthetic")
+        assert "04_resistive_port_power.png" in power_figs
+        assert (folder/"04_resistive_port_power.png").stat().st_size>1000
+        exact=[dict(row,P_diss_port_W=row["P_diss_gradient_W"],
+                    P_diss_constitutive_W=row["P_diss_gradient_W"],
+                    P_diss_weak_gradient_W=row["P_diss_gradient_W"])
+               for row in port_rows]
+        assert all(maximum==0. for maximum in
+                   viscous_power_identity_series(exact)["max_abs_errors_W"].values())
+        try:
+            viscous_power_identity_series([
+                dict(port_rows[0],P_diss_port_W=float("nan"))])
+        except ValueError as exc:
+            assert "Nonfinite" in str(exc)
+        else:
+            raise AssertionError("Reject invalid native dissipative power")
         wall_gif=write_wall_history_gif(
             wall_rows,folder,max_frames=3,fps=2)
         assert (folder/wall_gif).stat().st_size>1000
