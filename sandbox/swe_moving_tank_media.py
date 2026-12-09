@@ -94,7 +94,7 @@ def visualize_wall_and_power(rows: list[dict], folder: Path, label: str) -> list
     fig, ax = plt.subplots(figsize=(11, 5), constrained_layout=True)
     ax.plot(t, col("P_diss_gradient_W"), label=r"Direct gradient: $4\rho\nu\alpha u_\xi^2$")
     if "P_diss_port_W" in rows[0]:
-        for k, lab in (("P_diss_port_W", r"PFEM $\int e_r f_r$"),
+        for k, lab in (("P_diss_port_W", r"Resistive port $\int e_r f_r$"),
                        ("P_diss_constitutive_W", r"Constitutive $\int 4\rho\nu\alpha f_r^2$"),
                        ("P_diss_weak_gradient_W", r"Weak $\int e_r\,\partial_\xi e_u$")):
             ax.plot(t, col(k), linestyle="--", label=lab)
@@ -131,7 +131,7 @@ def visualize_wall_and_power(rows: list[dict], folder: Path, label: str) -> list
     axs[1].plot(t,col("P_Y_relative_W"),label="Wall multiplier × relative velocity")
     axs[1].plot(t,col("P_visc_grad_relative_W"),label="Viscous gradient × relative velocity")
     if "P_er_relative_W" in rows[0]:
-        axs[1].plot(t,col("P_er_relative_W"),linestyle="--",label="PFEM e_r × relative velocity")
+        axs[1].plot(t,col("P_er_relative_W"),linestyle="--",label="Resistive-port e_r × relative velocity")
     axs[1].set(xlabel="Time [s]",ylabel="Relative wall power [W]")
     axs[1].legend(fontsize=8,loc="best")
     for ax in axs:ax.grid(alpha=0.25)
@@ -389,12 +389,12 @@ def render_html_overview(report: dict, graphics: list[str], gifs: list[str]) -> 
     from html import escape
     def e(v): return escape(str(v))
     titles={
-        "04_resistive_port_power.png":"Native dissipative power and PFEM identity",
+        "04_resistive_port_power.png":"Native dissipative power and explicit resistive-port identity",
         "05_accepted_state_energy_ledger.png":"Hamiltonian/work/dissipation: accepted-state diagnostic",
         "06_wall_terms_not_total_force.png":"Hydrostatic, viscous and multiplier terms (not a total-force claim)",
         "07_mass_and_candidate_momentum.png":"Mass conservation and reconstructed BDF candidate",
         "08_fluid_space_time_native_samples.png":"Depth and relative velocity, accepted FE samples",
-        "09_direct_vs_pfem.png":"Direct/PFEM energy, dissipation and reactions",
+        "09_direct_vs_resistive_port.png":"Direct versus resistive-port energy, dissipation and reactions",
         "01_fluid_surface_and_velocity.gif":"Genuine fluid free-surface and velocity animation",
         "02_rigid_tank_translation_and_yaw.gif":"Rigid-body response; geometry displayed at true scale",
         "03_wall_contributions_native.gif":"Time evolution of separate wall contributions (not a total force)",
@@ -408,16 +408,16 @@ def render_html_overview(report: dict, graphics: list[str], gifs: list[str]) -> 
     limitations=report.get('scientific_limitations',[])
     notes=''.join('<li>'+e(x)+'</li>' for x in limitations)
     html=f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
-<title>SCRIMP PFEM tank: native research evidence</title><style>
+<title>SCRIMP tank: mixed pH PFEM with two viscous representations</title><style>
 body{{max-width:1080px;margin:2em auto;padding:0 1.2em;font:16px/1.5 system-ui,sans-serif;background:#fafafa;color:#151c27}}
 h1{{font-size:2em}}section{{background:#fff;margin:2em 0;padding:1.2em;border-radius:12px;border:1px solid #ddd}}
 img{{height:auto;object-fit:contain}}code{{background:#edf1f6;padding:2px 6px}}
-</style></head><body><h1>Moving/rotating tank — PFEM native run</h1>
+</style></head><body><h1>Moving/rotating tank — mixed PFEM discretization</h1>
 <p><b>Status:</b> <code>{state}</code></p>
-<p>All graphics show <b>actual accepted finite-element states or GetFEM integrals</b>. No simulated motion is invented.</p>
+<p>Both viscous realizations use the Partitioned Finite Element Method (PFEM). The comparison concerns the <b>direct weak viscous term versus an explicit resistive port</b>; it is not a comparison of PFEM against another discretization. All graphics show <b>actual accepted finite-element states or GetFEM integrals</b>.</p>
 <section><h2>Scientific limits</h2><ul>{notes}</ul></section>{media}
 <section><h2>Data and reproduction</h2><p>Read <code>report.json</code>,
-<code>direct/</code>, <code>pfem/</code> (comparison), <code>*.csv</code> and
+<code>direct/</code>, <code>resistive_port/</code> (historical archives: <code>pfem/</code>), <code>*.csv</code> and
 <code>*.npz</code> for exact evidence. The research source and SHA-256 are in the report.</p></section>
 </body></html>'''
     return html
@@ -429,7 +429,7 @@ def create_html_overview(folder: Path, report: dict, graphics: list[str], gifs: 
         render_html_overview(report, graphics, gifs), encoding='utf-8')
 
 
-def comparison_figure(direct: list[dict], pfem: list[dict], folder: Path) -> str:
+def comparison_figure(direct: list[dict], resistive: list[dict], folder: Path) -> str:
     """Single figure makes differences small/large in physical units, not normalized by H(0)."""
     import matplotlib
     matplotlib.use("Agg")
@@ -441,24 +441,24 @@ def comparison_figure(direct: list[dict], pfem: list[dict], folder: Path) -> str
                      ['H_native_J','P_diss_gradient_W','Y_weak_sum_N'],
                      ['J','W','N'],
                      ['Total Hamiltonian','Dissipation power','Weak wall multipliers (sum)']):
-        y0=a(direct,key); y1=a(pfem,key)
+        y0=a(direct,key); y1=a(resistive,key)
         ax.plot(t,y0,label='Eliminated viscosity')
-        ax.plot(t,y1,linestyle='--',label='Explicit PFEM port')
+        ax.plot(t,y1,linestyle='--',label='Explicit resistive port')
         ax.set(ylabel=unit,title=title)
         ax.grid(alpha=0.25);ax.legend(fontsize=8)
         # Plot the DIFFERENCE too: two almost identical curves can look
         # convincing while hiding a small but scientifically meaningful drift.
         difference=y1-y0
-        diff_ax.plot(t,difference,label='PFEM - direct')
+        diff_ax.plot(t,difference,label='Resistive port - direct')
         diff_ax.axhline(0,linestyle=':',linewidth=1)
         diff_ax.set(ylabel=f'Difference [{unit}]',
                     title=f'Max |difference| = {np.max(np.abs(difference)):.3e} {unit}')
         diff_ax.grid(alpha=0.25)
     axs[-1,0].set_xlabel('Time [s]')
     axs[-1,1].set_xlabel('Time [s]')
-    fig.suptitle('Direct and PFEM comparison: values AND signed discrepancies')
-    fig.savefig(folder/'09_direct_vs_pfem.png',dpi=160);plt.close(fig)
-    return '09_direct_vs_pfem.png'
+    fig.suptitle('Two viscous representations within mixed PFEM: values and signed discrepancies')
+    fig.savefig(folder/'09_direct_vs_resistive_port.png',dpi=160);plt.close(fig)
+    return '09_direct_vs_resistive_port.png'
 
 
 def generate_media(case,folder,*,no_gifs: bool, gif_frames: int, gif_fps: int,compare_partner=None):
@@ -499,8 +499,8 @@ def render_time_study_report(directory: Path) -> None:
         raise ValueError('Cannot render an incomplete time-study')
     rows=meta['results']; orders=meta['observed_ledger_halving_slopes']; details=meta['cases']
     fig,ax=plt.subplots(1,1,figsize=(10,5.5),constrained_layout=True)
-    for form in ('direct','pfem'):
-        these=sorted([r for r in rows if r['formulation']==form],
+    for form in ('direct','resistive_port'):
+        these=sorted([r for r in rows if canonical_viscosity_form(r['formulation'])==form],
                      key=lambda x:x['dt_s'])
         x=np.array([r['dt_s'] for r in these])
         y=np.array([abs(r['final_energy_accepted_trap_defect_J']) for r in these])
@@ -515,12 +515,12 @@ def render_time_study_report(directory: Path) -> None:
     plt.close(fig)
     body=['<!doctype html><html lang="en"><head><meta charset="utf-8">',
           '<meta name="viewport" content="width=device-width, initial-scale=1">',
-          '<title>SCRIMP PFEM BDF temporal refinement</title>',
+          '<title>SCRIMP tank: viscous-form BDF temporal refinement</title>',
           '<style>body{max-width:1000px;margin:2rem auto;font:16px sans-serif;'
           'line-height:1.55;padding:0 1rem}table{border-collapse:collapse}'
           'td,th{border:1px solid #bbb;padding:.4rem}th{background:#eee}'
           'img{max-width:100%}code{white-space:pre-wrap}</style></head><body>',
-          '<h1>Native time-refinement study: direct versus resistive PFEM port</h1>']
+          '<h1>Native time-refinement study: direct weak viscosity versus explicit resistive port</h1>']
     # Keep HTML construction plain; no JS or external data needed for reading.
     body.append('<p><strong>Native pass:</strong> two independent viscosity forms, three nested BDF step sizes. '
                 'Both share the same FE mesh and physical parameters.</p>')
@@ -619,13 +619,19 @@ def analyze_existing_time_study(directory: Path) -> int:
     for case in cases:
         label=case['level']
         n=case['number_of_steps']
-        for form in ('direct','pfem'):
-            result_path=directory/label/form/'fields.npz'
+        for form in ('direct','resistive_port'):
+            case_root=directory/label
+            sub=(case_root/'direct' if form=='direct'
+                 else resistive_port_output_folder(case_root))
+            result_path=sub/'fields.npz'
             if not result_path.is_file():
                 raise ValueError(f'Native stored fields missing: {result_path}')
             with np.load(result_path,allow_pickle=False) as dat:
                 state={k:np.asarray(dat[k]).copy() for k in dat.files}
-            if state['time'].size!=n+1:
+            case_report=json.loads((directory/label/'report.json').read_text(encoding='utf-8'))
+            startup=int(case_report.get('configuration',{}).get('bdf_startup_substeps',1))
+            expected=n+{1:1,2:2,4:5}[startup]
+            if state['time'].size!=expected:
                 raise ValueError(f'Saved time count mismatch in {label}/{form}')
             all_states[label,form]=state
     field_labels={
@@ -639,7 +645,7 @@ def analyze_existing_time_study(directory: Path) -> int:
         'energy':('Hamiltonian H','absolute value','J'),
     }
     rows=[]
-    for form in ('direct','pfem'):
+    for form in ('direct','resistive_port'):
         c,m,f=[all_states[case['level'],form] for case in cases]
         for key,(label,kind,unit) in field_labels.items():
             coarse_final,coarse_max=time_study_field_pair_error(c,m,key)
@@ -679,7 +685,7 @@ def analyze_existing_time_study(directory: Path) -> int:
     fig,ax=plt.subplots(figsize=(11,6),constrained_layout=True)
     labels=[field_labels[k][0] for k in field_labels]
     xpos=np.arange(len(labels))
-    for shift,form in ((-0.09,'direct'),(0.09,'pfem')):
+    for shift,form in ((-0.09,'direct'),(0.09,'resistive_port')):
         vals=[next(r for r in rows if r['field']==k and r['formulation']==form)
               ['observed_final_difference_slope_not_order'] for k in field_labels]
         ax.scatter(xpos+shift,vals,label=form,s=40)
@@ -909,8 +915,10 @@ def analyze_existing_mechanical_exchange(directory: Path) -> int:
     all_rows=[];all_summaries=[];plot_data={}
     for case in cases:
         level=case['level']
-        for form in ('direct','pfem'):
-            sub=directory/level/form
+        for form in ('direct','resistive_port'):
+            case_root=directory/level
+            sub=(case_root/'direct' if form=='direct'
+                 else resistive_port_output_folder(case_root))
             with np.load(sub/'fields.npz',allow_pickle=False) as archive:
                 fields={key:np.asarray(archive[key]).copy() for key in archive.files}
             cfg=Physics(**json.loads((sub/'parameters.json').read_text(encoding='utf-8')))
@@ -928,14 +936,14 @@ def analyze_existing_mechanical_exchange(directory: Path) -> int:
     # a useful *additional* gate, not implied by the canonical bookkeeping.
     for case in cases:
         name=case['level']
-        dr,pr=plot_data[name,'direct'],plot_data[name,'pfem']
+        dr,pr=plot_data[name,'direct'],plot_data[name,'resistive_port']
         if len(dr)!=len(pr):
-            raise ValueError('Direct/PFEM mechanical action series have differing lengths')
+            raise ValueError('Direct/resistive-port mechanical action series have differing lengths')
         for a,b in zip(dr[2:],pr[2:]):
             for key in ('F_fluid_on_empty_tank_from_accel_X_N',
                         'M_fluid_on_empty_tank_from_accel_Z_Nm'):
                 if abs(a[key]-b[key])>1e-7*max(1.,abs(a[key]),abs(b[key])):
-                    raise ValueError(f'Mechanical-action direct/PFEM parity failed for {key}')
+                    raise ValueError(f'Mechanical-action direct/resistive-port parity failed for {key}')
     output={
         'status':'PASS_OFFLINE_BDF_MECHANICAL_EXCHANGE_BOOKKEEPING',
         'evidence':'Six PREVIOUSLY completed native runs; no new solver invocation',
@@ -955,7 +963,7 @@ def analyze_existing_mechanical_exchange(directory: Path) -> int:
     with (directory/'mechanical_exchange_native_reanalysis.csv').open('w',newline='',encoding='utf-8') as f:
         writer=csv.DictWriter(f,fieldnames=keys);writer.writeheader();writer.writerows(all_rows)
     fine=cases[-1]['level']
-    dr=plot_data[fine,'direct'];pr=plot_data[fine,'pfem']
+    dr=plot_data[fine,'direct'];pr=plot_data[fine,'resistive_port']
     def col(data,key):
         return np.array([np.nan if item[key] is None else float(item[key]) for item in data])
     t=col(dr,'t_s')
@@ -963,7 +971,7 @@ def analyze_existing_mechanical_exchange(directory: Path) -> int:
     ax.plot(t[1:],col(dr,'F_fluid_on_empty_tank_from_accel_X_N')[1:],
             label='Fluid on empty tank: rigid acceleration inference (direct)',linewidth=2)
     ax.plot(t[1:],col(pr,'F_fluid_on_empty_tank_from_accel_X_N')[1:],
-            linestyle='--',label='Same inference (PFEM)')
+            linestyle='--',label='Same inference (explicit resistive port)')
     ax.plot(t,col(dr,'end_hydro_X_N_only'),label='Hydrostatic: two end faces only')
     ax.plot(t,col(dr,'end_visc_X_N_only'),label='Viscous: two end faces only')
     ax.plot(t,col(dr,'end_pressure_visc_X_N_INCOMPLETE'),
@@ -979,7 +987,7 @@ def analyze_existing_mechanical_exchange(directory: Path) -> int:
     ax.plot(t[1:],col(dr,'M_fluid_on_empty_tank_from_liquid_angular_Z_Nm')[1:],
             linestyle='--',label='Independent fluid angular moment + canonical co-energy')
     ax.plot(t[1:],col(pr,'M_fluid_on_empty_tank_from_accel_Z_Nm')[1:],
-            linestyle=':',label='PFEM acceleration inference')
+            linestyle=':',label='Resistive-port acceleration inference')
     ax.set(title='Yaw action/reaction bookkeeping, not an independently measured wall torque',
            xlabel='Native saved time [s]',ylabel='Yaw moment [N m]')
     ax.grid(alpha=.3);ax.legend(fontsize=8,loc='best')
@@ -1052,15 +1060,17 @@ def render_saved_results(directory: Path, *, no_gifs: bool=False,
         report=json.load(handle)
     if not report.get('status','').startswith('PASS_'):
         raise ValueError('Refusing to illustrate a failed/incomplete numerical report')
-    if (directory/'pfem'/'fields.npz').is_file():
-        direct_folder,pfem_folder=directory/'direct',directory/'pfem'
+    resistive_folder=resistive_port_output_folder(directory)
+    if (resistive_folder/'fields.npz').is_file():
+        direct_folder=directory/'direct'
         direct=_saved_case(direct_folder,'direct')
-        pfem=_saved_case(pfem_folder,'pfem')
-        cases=[(direct,direct_folder),(pfem,pfem_folder)]
-        case=pfem; partner=direct
+        resistive=_saved_case(resistive_folder,'resistive_port')
+        cases=[(direct,direct_folder),(resistive,resistive_folder)]
+        case=resistive; partner=direct
     else:
         solo_folder=directory/'native'
-        label=report['configuration'].get('viscosity_form','direct')
+        label=canonical_viscosity_form(
+            report['configuration'].get('viscosity_form','direct'))
         case=_saved_case(solo_folder,label)
         cases=[(case,solo_folder)];partner=None
     for one,folder in cases:
