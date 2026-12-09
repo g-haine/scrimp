@@ -22,7 +22,8 @@ from pathlib import Path
 import numpy as np
 from mpi4py import MPI
 
-from swe_moving_tank_scrimp import Physics, create_scrimp_system
+from swe_moving_tank_scrimp import (Physics, create_scrimp_system,
+                                    save_native_states)
 
 
 def require(result, condition, message):
@@ -214,8 +215,9 @@ def main():
                 f"mpi={size} max_abs={max_abs:.9g} "
                 f"max_scaled={max_rel:.9g}",
                 flush=True)
-        # One rank only writes diagnostic evidence, preserving MPI safety.
-        np.savez_compressed(root/"native_states_rank0.npz", time=t, z=states)
+        # Reuse the native research driver's established accepted-state
+        # writer/format. Only rank zero writes to the shared destination.
+        save_native_states(root/"native_states.npz", t, states)
         (root/"mpi_parity_report.json").write_text(
             json.dumps({
                 "status":(
