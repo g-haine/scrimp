@@ -93,11 +93,23 @@ def _small_singular_vectors(slepc, op, nsv, prefix, keep):
         svd.setTolerances(tol=1e-12, max_it=3000)
         svd.setFromOptions()
         svd.solve()
-        if int(svd.getConvergedReason()) <= 0 or svd.getConverged() < nsv:
-            raise UnsupportedDistributedRankReduction(
-                f"SLEPc {prefix}: only {svd.getConverged()} of {nsv} smallest triplets converged")
+        reason = int(svd.getConvergedReason())
+        nconv = int(svd.getConverged())
         left, right = op.createVecLeft(), op.createVecRight()
         try:
+            if reason <= 0 or nconv < nsv:
+                # A nonpositive SVD reason is not success, even when SLEPc
+                # reports more converged cyclic triplets than requested.
+                # Examine the available spectral data without weakening the
+                # positive-gap or physical-kernel acceptance certificates.
+                available = []
+                for i in range(min(nconv, nsv + 4)):
+                    available.append(float(svd.getSingularTriplet(i, left, right)))
+                raise UnsupportedDistributedRankReduction(
+                    f"SLEPc {prefix}: reason={reason}, "
+                    f"iterations={int(svd.getIterationNumber())}, "
+                    f"converged={nconv}, requested={nsv}, "
+                    f"available_sigmas={np.array2string(np.asarray(available), precision=17)}")
             values = []
             for i in range(nsv):
                 sigma = float(svd.getSingularTriplet(i, left, right))
