@@ -30,7 +30,7 @@ historical qualification sections below preserve original logs,
 artefact names and command spelling for traceability.
 
 **One research branch:** `research/sloshing-tank`.
-**Exactly three active Python files**, in `sandbox/`:
+**Three primary tank research scripts**, in `sandbox/`:
 
 | File | Responsibility |
 |---|---|
@@ -39,7 +39,9 @@ artefact names and command spelling for traceability.
 | [`swe_moving_tank_media.py`](swe_moving_tank_media.py) | Regenerate images, GIF animations, HTML review reports and post-hoc time/mechanical analysis entirely from stored numerical results. Does not launch GetFEM/PETSc. |
 
 The old `sandbox/sloshing_tank.py` is a **separate historical, translation-only pilot** retained for provenance; it is not part of this active three-file implementation.
-No beam model, SCRIMP library modification, release-version change, or additional worktree/project is involved.
+No beam model, release-version change, or additional worktree/project is involved.
+The **research branch** also contains opt-in SCRIMP `DPHS` BDF2 startup
+and DAE initialization changes; these remain outside `master` and releases.
 
 ## Reproducible workflow
 
