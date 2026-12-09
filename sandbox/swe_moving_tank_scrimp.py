@@ -381,6 +381,10 @@ def set_tank_time_scheme(sys, *, MPI, final_time: float, dt: float,
     scheme_opts = dict(
         ts_exact_final_time="matchstep",
         ts_adapt_type="none",
+        # The accepted-state save interval may be smaller than the
+        # physical dt during startup. The PETSc dt ceiling must still
+        # permit the FULL target dt after the first interval.
+        ts_adapt_dt_max=float(dt),
         ksp_type="gmres", pc_type="lu",
         pc_factor_mat_solver_type="mumps" if nmpi > 1 else "superlu",
         # Exactly the SAME nonlinear and linear tolerances for every
