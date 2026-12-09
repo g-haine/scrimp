@@ -2216,7 +2216,7 @@ def run_native_case(*, cfg, args, folder, viscosity_form, mpi):
         if rows is not None:
             write_csv(folder/'wall_energy_native.csv', rows)
             (folder/'wall_energy_summary.json').write_text(
-                json.dumps(summarise_series(rows), indent=2)+'\\n',
+                json.dumps(summarise_series(rows), indent=2)+'\n',
                 encoding='utf-8')
 
     mpi_root_action(mpi, 'write certified native FE trajectory and diagnostics',
@@ -2342,7 +2342,7 @@ def run_unified(args):
 
     def write_final_report():
         (output/'report.json').write_text(
-            json.dumps(result, indent=2, default=str)+'\\n', encoding='utf-8')
+            json.dumps(result, indent=2, default=str)+'\n', encoding='utf-8')
         print('UNIFIED STATUS:', result['status'], flush=True)
         print('Numerical report:', output/'report.json', flush=True)
         print('Render figures/GIFs separately: python sandbox/swe_moving_tank_media.py --output-dir',
