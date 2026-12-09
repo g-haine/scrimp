@@ -2113,3 +2113,80 @@ actual EPS shift/positive gap/nulldefect/KKT and original
 DAE accuracy. Do not claim final integration without those
 native gates. Generic automatic-rank/shift robustification
 and production integration to `master` remain deferred.
+
+## 9 Dec 2026 — auto EPS selected-shift native parity at fixed rank cutoff
+
+The user executed **all 7** source-only auto-shift tests plus **19**
+previous generic rank tests successfully, followed by the **real**
+`nu=0.02`, 258-DOF moving-tank spin-up under
+`SCRIMP_DAE_RANK_SPECTRAL_ENGINE=eps`,
+`SCRIMP_DAE_RANK_EPS_SHIFT=auto`, and the separately
+qualified **fixed** relative rank cutoff `2e-11`.
+
+Original native PETSc/SLEPc/GetFEM run:
+```text
+ISSUE43_EPS_AUTO_SHIFT selected=3.20397302e-07
+ threshold=2.00248314e-08 attempted=[3.203973018164651e-07]
+ gap=1.77139163e-06
+ISSUE43_EPS_POLISH nullity=2 mode=bordered_mumps
+ pre_null_max_defect=2.35611736e-12
+ post_null_max_defect=3.03660835e-18
+ bordered_max_defect=2.26026802e-16
+ISSUE43_EPS_SPECTRAL Jaa_size=172 nullity=2
+ gap=1.77139163e-06 shift=3.20397302e-07
+ISSUE43_EPS_REDUCED_KKT size=88 residual=7.58601788e-27
+Algebraic DAE initial projection true ||F_a||=1.21557306e-12
+ accuracy goal=1e-11 accuracy_met=True
+Steps: 44 (0 rejected, 0 Nonlinear solver failures)
+UNIFIED STATUS: PASS_NATIVE_SOLVE_WITH_DIAGNOSTICS
+SPINUP EVIDENCE integrity=PASS_SPINUP_EVIDENCE_INTEGRITY
+ equilibrium=NOT_YET_NEAR_STEADY_PARABOLA
+PASS_SAVED_NATIVE_SOLUTIONS ... cases=1
+```
+
+**Independent archive comparison:** the full user-uploaded
+`spinup_smoke_20261209_211811.zip` (MANUAL `shift=4e-7`)
+and `spinup_auto_eps_20261209_212512.zip` (AUTO
+`shift=3.203973018164651e-7`) were opened and all
+*45 genuine accepted PETSc states* compared. Both ZIPs have
+`native_states.npz z.shape=(45,258)`. The time grids
+are **exactly equal**, maximum absolute FE-coefficient
+difference is `3.3068166260807885e-17`, maximum
+`omega(t)` difference `4.336808689942018e-19 rad/s`,
+and maximum sampled-depth, mass, and total-energy
+differences are **zero**. Same physical
+`parameters.json`, `run_configuration.json`, and
+the SAME simulation source SHA-256
+`993697d746ef076d82034b9d87a392ba24f2807588bcca5c8c0f7747c648bd21`.
+The actual auto output `report.json` contains
+`hermitian_eps_shift_selection` under
+`native.initializer.rank_reduced_distributed`, with
+`mode=auto`, `search_trials=1`, the unchanged rank threshold,
+and the exact attempted-shift list.
+
+This certifies **short-time native trajectory parity of
+automatic and manual shift selection at fixed cutoff**.
+It does NOT yet demonstrate automatic retry/gap adaptation
+under the default rank cutoff `1e-10`, native MPI2/4
+qualification, full steady centrifugal parabola, or
+generic production readiness.
+
+The user's final stand-alone Python comparison initially raised
+`KeyError: 'OUT'` ONLY because the shell variable `OUT`
+was not exported to Python's `os.environ`; this was
+not an SCRIMP, PETSc, or physics error. The independent
+archive-based comparison above resolves that evidence gap.
+
+**Next scoped experiment:** repeat same `T=.08 s`,
+`nu=.02` physical pilot with
+`unset SCRIMP_DAE_RANK_RELATIVE_CUTOFF` (default
+`1e-10`) and `SCRIMP_DAE_RANK_EPS_SHIFT=auto`,
+in a FRESH output directory; require an actual reported
+automatic retry (`attempted` contains >1 shift),
+strict same native KKT/DAE and physics gates, and
+whole-state parity to the two already-qualified archives.
+If the search fails closed, preserve its full Ritz/gap
+diagnostic and refine only GENERIC algorithmic selection
+under source-isolated tests; never silently alter rank
+cutoff, pin model-specific shift, or weaken DAE checks.
+All research remains isolated from `master` and releases.
