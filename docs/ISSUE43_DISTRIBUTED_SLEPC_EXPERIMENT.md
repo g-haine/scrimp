@@ -1375,3 +1375,63 @@ Continue qualification locally, not through GitHub Actions;
 keep #43 open; preserve `master`, releases and the documented
 separation between generic SCRIMP algorithms and the ongoing
 sloshing-tank research.
+
+## 2026-12-09 — request count vs algebraic degrees and PFEM eigentolerance control
+
+The user correctly questioned why EPS prints `requested=6` when the PFEM
+dissipative port adds 2 x 40 DG1 algebraic DOFs. **These quantities
+are different.** The 80 extra algebraic equations are the independent
+flow and constitutive port relations; they increase Jaa's order from
+92 to 172 but do *not* necessarily increase its rank deficiency.
+Both viscous direct and PFEM (for this mesh/physics) have numerical
+Jaa nullity 2. Hence H(Jaa)=[0 A; A.T 0] has *four* zero eigenmodes,
+while six requested eigenpairs allow inspection of a nonzero spectral
+boundary. The prototype's `_eps_requested_sizes(n,cap)` initializes
+`nev=6`, then geometrically increases up to `2*cap+2`; current
+default `SCRIMP_DAE_RANK_NULLITY_CAP=8` implies up to 18 eigenpairs.
+This is a numerical search heuristic, **not an assumed number of
+hidden constraints**, not hard-coded to DG DOFs or tank physics. EPS
+may report more converged eigenpairs than requested (`7` vs `6`).
+An unresolved or over-cap nullity must continue to be rejected,
+not interpreted as rank zero.
+
+The user's subsequent *PFEM only* native test requested a stricter
+spectral convergence tolerance via
+`PETSC_OPTIONS="-scrimp_dae_rank_hermitian_eps_tol 1e-14 ..."`,
+but produced numerically **identical** metrics:
+`nullity=2, gap=3.45237807e-05,
+null_max_defect=1.8847123e-10,
+original KKT=1.744771682354e-10,
+original DAE ||F_a||=1.74484864e-10
+(target=1e-11), tangency=4.32263275e-11`.
+No PFEM BDF states were accepted. The prior diagnostics did not
+record the *effective* EPS tolerance, so it remains unresolved
+whether `PETSC_OPTIONS` reached the actual SLEPc EPS context or
+the original operator residual simply stagnates despite tighter
+transformed-eigensolver convergence. Do **not** assume an EPS tol
+change improves original-kernel residuals; keep existing original
+DAE and rank acceptance thresholds unchanged.
+
+Research-only `5972d04` records
+`eps.getTolerances()` **after** `eps.setFromOptions()` in the
+existing EPS `attempts` diagnostic (no spectral algorithm changes).
+Research-only `f65b1f9` computes and prints
+`||Jaa*(V*eta)||_2` for the *actual* distributed rank-reduced KKT
+reaction correction, plus `||eta||`, `||V*eta||`, and original
+algebraic-rate residual **before** the caller's final nonlinear
+IFunction verification. This disambiguates numerical-kernel
+leakage from a separate projection/nonlinear defect without
+relaxing any original criterion, applying a new PFEM-specific
+method, or duplicating save logic.
+
+Next local gate: source-only compile existing changed modules,
+then rerun **only PFEM** in a fresh output directory with otherwise
+identical physical model/FE/BDF/DAE settings and the experimental
+shift `2e-6`, SLEPc option tol=1e-14. Read
+`ISSUE43_EPS_SPECTRAL` to confirm `effective_tol=1e-14` and
+`ISSUE43_EPS_REACTION` to compare original Jaa reaction leakage
+against final `||F_a||`. If leak tracks `1.7448e-10`, focus on
+generic kernel polishing / reaction correction. If not, diagnose
+remaining original algebraic projection and nonlinear IFunction.
+No new physics model or numerical relaxation is indicated.
+#43 OPEN; research branch only; no master/release/CI changes.
