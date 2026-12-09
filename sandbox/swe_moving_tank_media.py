@@ -1220,13 +1220,19 @@ def render_spinup_startup_comparison(reference_dir: Path,
             raise ValueError("Both startup runs must be flat-rest torque-controlled spin-up")
         with np.load(sub/"fields.npz",allow_pickle=False) as archive:
             data={k:np.asarray(archive[k]).copy() for k in archive.files}
-        startup=int(report.get("configuration",{}).get("bdf_startup_substeps",1))
+        settings=report.get("configuration",{})
+        startup=int(settings.get("bdf_startup_substeps",1))
         if startup not in (1,2,4):
             raise ValueError("Unsupported recorded BDF startup type")
-        return cfg,data,startup,sub
+        return cfg,data,startup,sub,settings
 
-    baseline,old,s0,old_sub=load_case(reference_dir)
-    updated,new,s1,new_sub=load_case(new_dir)
+    baseline,old,s0,old_sub,settings0=load_case(reference_dir)
+    updated,new,s1,new_sub,settings1=load_case(new_dir)
+    required_same=("scheme","mesh_size","degree_h","degree_u",
+                   "quadrature_order","dt","final_time","points",
+                   "physics_preset")
+    if any(settings0.get(key)!=settings1.get(key) for key in required_same):
+        raise ValueError("Startup comparison: mismatched FE/BDF/physics settings")
     if (asdict(baseline)!=asdict(updated)
             or np.asarray(old["xi"]).shape!=np.asarray(new["xi"]).shape
             or not np.array_equal(old["xi"],new["xi"])
