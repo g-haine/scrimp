@@ -137,8 +137,12 @@ def viscous_power_identity_series(rows: list[dict]) -> dict:
         raise ValueError("Incomplete recorded resistive-port identity")
     compared={key:values(key) for key,_ in names} if has_port else {}
     differences={key:curve-reference for key,curve in compared.items()}
-    norm=float(max(np.max(np.abs(reference)),
-                   *(np.max(np.abs(curve)) for curve in compared.values())))
+    # max(single_numpy_scalar) tries to iterate the scalar when the
+    # direct-only realization has no explicit resistive-port comparisons.
+    # Always pass a nonempty collection, including that case.
+    scales=[float(np.max(np.abs(reference)))]
+    scales.extend(float(np.max(np.abs(curve))) for curve in compared.values())
+    norm=max(scales)
     max_abs={key:float(np.max(np.abs(delta)))
              for key,delta in differences.items()}
     return {
