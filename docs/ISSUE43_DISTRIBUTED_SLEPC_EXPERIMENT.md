@@ -2026,3 +2026,90 @@ Those source integrations were NOT performed here.
 Keep issue #43 OPEN, research commits `[skip ci]`, and
 avoid GitHub Actions until a fully local-tested release
 candidate exists.
+
+## 9 Dec 2026 — opt-in automatic EPS shift selection (research only)
+
+The two *genuine* tank viscosity configurations require different
+manual Hermitian EPS target shifts for `H(Jaa)`: the previous
+`nu=.001` model qualified with `SCRIMP_DAE_RANK_EPS_SHIFT=2e-6`,
+while flat-rest `nu=.02` yielded a smallest **nonzero** Ritz
+magnitude `1.771391626e-6` and the old target `2e-6`
+**failed closed before BDF2**. A manual smaller
+`shift=4e-7`, with strict `relative_cutoff=2e-11`,
+subsequently qualified the real `nu=.02` smoke
+(`Jaa=172`, nullity=2, positive gap `1.77139163e-6`,
+KKT residual `9.68408475e-27`, original initial algebraic
+residual `1.21557306e-12`, 44 accepted BDF steps,
+0 rejections/solver failures, native mass/wall/energy tests,
+PNG/GIF generation PASS). The smooth torque-driven tank
+remains far from its `omega_target=.8 rad/s` after
+`T=.08 s` (`omega_actual=.00472855`), as expected.
+
+Instead of hardcoding a tank-specific target and/or silently
+changing numerical-rank cutoff, an **explicit opt-in**
+`SCRIMP_DAE_RANK_EPS_SHIFT=auto` has now been added to the
+EXPERIMENTAL EPS rank solver on `research/sloshing-tank`.
+The original explicit numeric behavior remains available
+unchanged. No EPS shift is silently selected when this
+environment variable is omitted.
+
+Algorithm (bounded, model-independent):
+1. Keep the existing rank threshold
+   `rank_threshold=max(1e-13, relative_cutoff*||Jaa||_F)`
+   and the existing cap `SCRIMP_DAE_RANK_NULLITY_CAP`;
+   **never adjust either** to force a rank certificate.
+2. Start the Hermitian EPS SINVERT target at
+   `min(16*rank_threshold, ||Jaa||_F/4)`.
+   Enumerate at most `2*cap+2` eigenpairs using the
+   original (bounded) EPS search dimensions and original
+   MUMPS shift-invert.
+3. Accept ONLY if the original spectral-rank ambiguity
+   band, Hermitian residuals, numerical rank certificate,
+   **positive and negative gap** completeness,
+   and independently realified left/right nullspace
+   residual/orthonormality certificates all pass.
+4. **Only** for an otherwise converged EPS whose full
+   search failed the positive-gap completeness criterion,
+   reduce the shift to
+   `min(old_shift/2, observed_min_nonzero_Ritz_abs/4)`.
+   Stop if it drops to `<=2*rank_threshold`;
+   at most four shifts may be attempted.
+   This smaller *automatic-only* nonzero target floor
+   does not reinterpret any eigenvector as null or
+   alter original KKT/DAE error gates.
+5. On nonconvergence, eigenpair residual problems,
+   unresolved rank near the cutoff, nullspace mismatch
+   or exhausted attempts, **fail closed**. No forced
+   integer nullity, fake vector, or dense fallback.
+
+A machine-readable `hermitian_eps_shift_selection`
+provenance field records
+`mode=auto|manual`, initial/actual attempted shifts,
+the observed gaps on incomplete attempts, and the
+*unchanged rank threshold*. The rank-0 console reports
+`ISSUE43_EPS_AUTO_SHIFT selected=... threshold=...
+attempted=[...] gap=...`.
+Existing `ISSUE43_EPS_SPECTRAL`, `ISSUE43_EPS_POLISH`,
+`ISSUE43_EPS_REDUCED_KKT`, and strict original
+`Algebraic DAE initial projection` checks remain mandatory.
+
+Source-only unit tests are
+`python tests/test_rank_reduced_hermitian_eps_auto.py`.
+They exercise the observed high-viscosity gap, bounded
+adaptive retry, strict unchanged cutoff, manual legacy gate,
+and explicit failure on ambiguous or unresolved rank;
+the existing `test_rank_reduced_distributed.py` continues
+to test general rank and native synthetic nullity 0/1/2.
+
+**Not yet natively qualified:** real high-viscosity
+`--viscosity-form resistive_port` spin-up with
+`SCRIMP_DAE_RANK_EPS_SHIFT=auto` and
+the **default** `SCRIMP_DAE_RANK_RELATIVE_CUTOFF=1e-10`.
+Run it first as a *fresh short* `T=.08 s` pilot;
+keep all original PETSc/GetFEM model and BDF2 settings,
+run the existing `swe_moving_tank_tests.py --check-output`
+and `swe_moving_tank_media.py`, and inspect the
+actual EPS shift/positive gap/nulldefect/KKT and original
+DAE accuracy. Do not claim final integration without those
+native gates. Generic automatic-rank/shift robustification
+and production integration to `master` remain deferred.
