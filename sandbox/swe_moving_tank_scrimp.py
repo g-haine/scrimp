@@ -35,13 +35,16 @@ u=0 through weak Lagrange-multiplier constraints, not alpha_u=0.
 
 The two viscosity implementations have the same direct/port physics:
   direct: -4*rho*nu*alpha_h*Grad(e_u)*Grad(Test_alpha_u)
-  PFEM:   f_r=Grad(e_u), e_r=4*rho*nu*alpha_h*f_r, with a DG1 port.
-The PFEM power pairing is dissipative. No second normal viscous wall-flux
+  resistive_port: f_r=Grad(e_u), e_r=4*rho*nu*alpha_h*f_r,
+                  with an explicit DG1 resistive port.
+Both versions use the Partitioned Finite Element Method (PFEM) for
+the mixed port-Hamiltonian spatial discretization.
+The resistive port power pairing is dissipative. No second normal viscous wall-flux
 brick is inserted; wall multipliers are NOT a complete physical shell force.
 
 Usage inside the SCRIMP research Docker (from /work)
 ----------------------------------------------------
-  python sandbox/swe_moving_tank_scrimp.py --compare-pfem --wall-audit \
+  python sandbox/swe_moving_tank_scrimp.py --compare-viscosity-forms --wall-audit \
       --scheme bdf --mesh-size 0.1 --degree-h 2 --degree-u 2 \
       --quadrature-order 9 --nu 0.001 --dt 0.002 --final-time 0.04 \
       --output-dir sandbox/outputs/swe_moving_tank/native_reference
@@ -53,7 +56,7 @@ Usage inside the SCRIMP research Docker (from /work)
 The numerical solver saves actual accepted PETSc state vectors, sampled
 spatial fields, GetFEM-native integrals, CSV and JSON diagnostics. Figures,
 GIFs and HTML are generated from the saved evidence independently.
-The historical direct/PFEM reference was native-qualified through P1-D3.
+The historical direct/resistive-port comparison was native-qualified through P1-D3.
 
 Critical interpretation limits
 ------------------------------
@@ -367,7 +370,7 @@ def set_tank_time_scheme(sys, *, MPI, final_time: float, dt: float,
                          bdf_startup_substeps: int = 1) -> None:
     """Apply original PETSc TS and DAE initialization settings verbatim.
 
-    In particular, keep the direct/PFEM numerical tolerances identical,
+    In particular, keep the direct/resistive-port numerical tolerances identical,
     the MPI direct solver choice and the pseudo-initializer time step.
     """
     # The algebraic initializer must not perturb the prescribed initial
@@ -427,7 +430,7 @@ def set_tank_domain(sys, *, S, gf, cfg: Physics, mesh_size: float, quadrature_or
 
 
 def register_tank_states_ports(sys, *, S, degree_h: int, degree_u: int, viscosity_form: str) -> None:
-    """Register six pH states, native FEs, wall constraints and optional PFEM port."""
+    """Register six pH states, native FEs, wall constraints and optional resistive port."""
     # Genuine global (lumped) DOFs: do NOT create fake FEM fields for
     # the tank momentum, centre position, angle or angular momentum.
     state_specs = [
@@ -480,7 +483,7 @@ def register_tank_states_ports(sys, *, S, degree_h: int, degree_u: int, viscosit
         ))
         sys.add_FEM(S.FEM(label, 1, "CG"))
 
-    if viscosity_form == "pfem":
+    if viscosity_form == "resistive_port":
         # RESISTIVE PORT (f_r,e_r) on one and the same DG space R_h.
         # Since e_u is CG(p_u), its elementwise gradient belongs to DG(p_u-1).
         # For the native 20-step qualified case: CG2/CG2 -> DG1, 40 new
@@ -557,7 +560,7 @@ def register_tank_ph_bricks(sys, *, S, viscosity_form: str) -> None:
     ]
     # (C) EXCLUSIVE CHOICE OF VISCOUS REPRESENTATION (same continuous PDE).
     # Pilot direct form:  -<4*rho*nu*alpha_h*Grad(e_u), Grad(test_q)>.
-    # PFEM form: replace it by the genuinely algebraic resistive port:
+    # Explicit resistive-port form: replace it with an algebraic port:
     #        f_r = Grad(e_u),  e_r = 4*rho*nu*alpha_h*f_r (weak L2 projection).
     # Its signed interconnection gives -<e_r,Grad(test_q)> and
     # +<Grad(e_u),test_f_r>.  Hence the internal exchange cancels and
@@ -571,12 +574,12 @@ def register_tank_ph_bricks(sys, *, S, viscosity_form: str) -> None:
                               [1], position="effort", linear=False))
     else:
         bricks.extend([
-            S.Brick("R_pfem_momentum", "-e_r*Grad(Test_alpha_u)",
+            S.Brick("R_resistive_momentum", "-e_r*Grad(Test_alpha_u)",
                     [1], position="effort"),
-            S.Brick("R_pfem_flow", "f_r*Test_f_r", [1], position="flow"),
-            S.Brick("R_pfem_gradient", "Grad(e_u)*Test_f_r",
+            S.Brick("R_resistive_flow", "f_r*Test_f_r", [1], position="flow"),
+            S.Brick("R_resistive_gradient", "Grad(e_u)*Test_f_r",
                     [1], position="effort"),
-            S.Brick("R_pfem_constitutive",
+            S.Brick("R_resistive_constitutive",
                     "(4*rho*nu*alpha_h*f_r-e_r)*Test_e_r",
                     [1], linear=False),
         ])
@@ -652,6 +655,34 @@ def register_tank_ph_bricks(sys, *, S, viscosity_form: str) -> None:
         sys.set_control("Closed wall " + side, "0.")
 
 
+def canonical_viscosity_form(value: str) -> str:
+    """Canonical representation of the viscous term, not the PFEM method.
+
+    Historical `pfem` means an EXPLICIT (f_r, e_r) resistive port.
+    Preserve it as an input alias for previously published commands.
+    """
+    if value == "pfem":
+        return "resistive_port"
+    if value not in ("direct", "resistive_port"):
+        raise ValueError("viscosity_form must be direct or resistive_port")
+    return value
+
+
+# Old scientific archives called the resistive-port folder "pfem".
+# New runs write only canonical names; readers accept BOTH spellings.
+VISCOUS_PARITY_PASS = "PASS_VISCOUS_FORMULATION_PARITY_AND_WALL_DIAGNOSTICS"
+LEGACY_VISCOUS_PARITY_PASS = "PASS_PFEM_DIRECT_PARITY_AND_WALL_DIAGNOSTICS"
+
+
+def resistive_port_output_folder(parent: Path) -> Path:
+    """Resolve canonical or historical viscosity *representation* archive."""
+    canonical = Path(parent) / "resistive_port"
+    legacy = Path(parent) / "pfem"
+    if canonical.exists() and legacy.exists():
+        raise ValueError(f"Ambiguous duplicate resistive-port directories: {parent}")
+    return canonical if canonical.exists() else legacy
+
+
 def create_scrimp_system(cfg: Physics, *, mesh_size: float, final_time: float,
                          dt: float, equilibrium: bool, output: Path,
                          scheme: str = "cn", algebraic_init: bool = True,
@@ -674,8 +705,7 @@ def create_scrimp_system(cfg: Physics, *, mesh_size: float, final_time: float,
     from mpi4py import MPI
 
     cfg.validate()
-    if viscosity_form not in ("direct", "pfem"):
-        raise ValueError("viscosity_form must be direct or pfem")
+    viscosity_form = canonical_viscosity_form(viscosity_form)
     validate_fe_degrees(degree_h, degree_u)
     validate_quadrature_order(quadrature_order)
     if any(v <= 0 or not np.isfinite(v) for v in (mesh_size, final_time, dt)):
@@ -752,7 +782,7 @@ def sample_solution(sys, cfg: Physics, npoints: int, *,
     weak_eh_probe = None
     if weak_eh_audit:
         # Historical opt-in from the previous weak-e_h study. This is the
-        # ONLY optional legacy dependency; the new PFEM, force/energy, media,
+        # ONLY optional legacy dependency; the resistive-port, force/energy, media,
         # comparison and standard analysis paths are fully in this file.
         from tank_weak_eh import NativeWeakEHProbe
         weak_eh_probe = NativeWeakEHProbe(gf, gf_model, im)
@@ -1390,7 +1420,7 @@ def saved_efforts_for_power(history, state_index):
     return eh, eu
 
 
-def append_native_wall_diagnostics(row, *, gf, im, model, mesh, afem, qfem, pfem, acoef, qcoef, cfg, degree_h, degree_u, V, theta, is_port) -> None:
+def append_native_wall_diagnostics(row, *, gf, im, model, mesh, afem, qfem, resistive_fem, acoef, qcoef, cfg, degree_h, degree_u, V, theta, is_port) -> None:
     """Append the two native boundary traces to ONE accepted-state row.
 
     This is a pure source extraction (not a new physical wall-load model):
@@ -1418,8 +1448,8 @@ def append_native_wall_diagnostics(row, *, gf, im, model, mesh, afem, qfem, pfem
         if is_port:
             ecoef=real_vec(model.variable('e_r'),'e_r')
             fcoef=real_vec(model.variable('f_r'),'f_r')
-            erl,err,_,_=cell_traces(gf,pfem,ecoef,x0,x1,degree_u-1)
-            frl,frr,_,_=cell_traces(gf,pfem,fcoef,x0,x1,degree_u-1)
+            erl,err,_,_=cell_traces(gf,resistive_fem,ecoef,x0,x1,degree_u-1)
+            frl,frr,_,_=cell_traces(gf,resistive_fem,fcoef,x0,x1,degree_u-1)
             er=[erl,err][pos]; fr=[frl,frr][pos]
             row[f'e_r_wall_{side}_N']=er
             row[f'f_r_wall_{side}_inv_s']=fr
@@ -1575,7 +1605,7 @@ def native_energy_and_walls(system, cfg, times, states, *, degree_h, degree_u, i
     qfem=system.ports['alpha_u'].get_fem()
     # Co-states are stored as named SCRIMP ports with same GetFEM finite elements.
     efem=system.ports['e_h'].get_fem() if 'e_h' in system.ports else afem
-    pfem=system.ports['Viscous dissipation'].get_fem() if is_port else None
+    resistive_fem=system.ports['Viscous dissipation'].get_fem() if is_port else None
     # Native effort FE spaces are kept independently, rather than assuming
     # that an effort shares its primal state's coefficient ordering.
     ufem=system.ports['e_u'].get_fem() if 'e_u' in system.ports else qfem
@@ -1620,7 +1650,7 @@ def native_energy_and_walls(system, cfg, times, states, *, degree_h, degree_u, i
             row['P_diss_weak_gradient_W']=volume('e_r*Grad(e_u)')
         append_native_wall_diagnostics(
             row, gf=gf, im=im, model=model, mesh=mesh,
-            afem=afem, qfem=qfem, pfem=pfem,
+            afem=afem, qfem=qfem, resistive_fem=resistive_fem,
             acoef=acoef, qcoef=qcoef, cfg=cfg,
             degree_h=degree_h, degree_u=degree_u,
             V=V, theta=theta, is_port=is_port,
@@ -1783,7 +1813,7 @@ def evaluate_gate(base_rows,port_rows,feparity,scalars,*,atol=1e-8,rtol=2e-6):
 # ============================================================================
 # 7. INDEPENDENT FIELD AND SCALAR COMPARISON OF NATIVE PETSc TRAJECTORIES
 # ============================================================================
-def observables(mod, system, times, states, *, nu, is_pfem):
+def observables(mod, system, times, states, *, nu, is_port):
     import getfem as gf
     model=system.gf_model
     im=system.domain._int_method[0]
@@ -1797,7 +1827,7 @@ def observables(mod, system, times, states, *, nu, is_pfem):
                "mass":volume("rho*alpha_h")}
         for name in ("P","D","Ptheta","theta","vt","om"):
             entry[name]=real_scalar(model.variable(name),name)
-        if is_pfem:
+        if is_port:
             entry["diss_port"]=volume("e_r*f_r")
             entry["diss_constitutive"]=volume("4*rho*nu*alpha_h*f_r*f_r")
             entry["diss_gradient"]=volume("e_r*Grad(e_u)")
@@ -1807,13 +1837,13 @@ def observables(mod, system, times, states, *, nu, is_pfem):
     return rows
 
 
-def compare_observables(base, pfem, *, atol=1e-8, rtol=2e-6):
-    if len(base)!=len(pfem):
+def compare_observables(base, resistive, *, atol=1e-8, rtol=2e-6):
+    if len(base)!=len(resistive):
         raise ValueError("Different accepted state counts")
     fields=("P","D","Ptheta","theta","vt","om","mass","diss_direct")
     report={"max_differences":{},"max_rel_differences":{}}
     for key in fields:
-        b=np.array([r[key] for r in base]);v=np.array([r[key] for r in pfem])
+        b=np.array([r[key] for r in base]);v=np.array([r[key] for r in resistive])
         abs_err=float(np.max(np.abs(v-b)))
         relative=float(np.max(np.abs(v-b) / np.maximum(1.,np.abs(b))))
         report["max_differences"][key]=abs_err
@@ -1849,7 +1879,7 @@ def compare_native_fe_fields(bsys, bt, bz, vsys, vt, vz, *, rtol=2e-6, atol=1e-8
 # 8. PRESENTATION OUTPUTS FROM ACTUALLY SAVED FE STATES (NO SYNTHETIC DATA)
 # ============================================================================
 # Visualization now lives in swe_moving_tank_media.py. A failed GIF must
-# not be confused with a failure of a numerical integrator or of the PFEM laws.
+# not be confused with a failure of a numerical integrator or of the port laws.
 # All physical values below come from (i) native GetFEM integrals collected by
 # native_energy_and_walls, or (ii) an interpolation of accepted GetFEM states
 # on the explicitly labeled plotting grid. The latter is for VISUALIZATION only.
@@ -1943,6 +1973,7 @@ def run_native_case(*, cfg, args, folder, viscosity_form):
     and GetFEM-native wall and energy diagnostics. Figures are separate. The numerical equations are identical to the earlier
     qualified direct/port forms. No physical tank/bending beam is presumed.
     """
+    viscosity_form=canonical_viscosity_form(viscosity_form)
     folder.mkdir(parents=True,exist_ok=False)
     sys = create_scrimp_system(cfg,mesh_size=args.mesh_size,
         final_time=args.final_time,dt=args.dt,equilibrium=args.equilibrium,
@@ -1981,10 +2012,10 @@ def run_native_case(*, cfg, args, folder, viscosity_form):
                            'beam_coupling':'not implemented'},
         })
     rows=None
-    if args.wall_audit or args.compare_pfem:
+    if args.wall_audit or args.compare_viscosity_forms:
         rows=native_energy_and_walls(sys,cfg,times,states,
             degree_h=args.degree_h,degree_u=args.degree_u,
-            is_port=(viscosity_form=='pfem'),scheme=args.scheme)
+            is_port=(viscosity_form=='resistive_port'),scheme=args.scheme)
         write_csv(folder/'wall_energy_native.csv',rows)
         (folder/'wall_energy_summary.json').write_text(
             json.dumps(summarise_series(rows),indent=2)+'\n',encoding='utf-8')
@@ -1998,7 +2029,7 @@ def run_native_case(*, cfg, args, folder, viscosity_form):
 def scientific_limitations(args):
     limitations=[
         'This code implements only the coupled 1-D fluid + translating/yawing rigid tank; beam coupling is not implemented.',
-        'PFEM port and direct viscosity were natively compared on a serial 20-step BDF2 CG2/CG2--DG1 Q9 case; other scenarios need independent qualification.',
+        'The same mixed port-Hamiltonian PFEM discretization was tested with either direct weak viscosity or an explicit (f_r,e_r) resistive port; the qualified cases are documented separately.',
         'The accepted-node energy ledger uses time trapezoids, NOT actual PETSc TS internal-stage power.',
         'Hydrostatic wall pressure, normal viscous traction and weak multipliers are deliberately separated; no certified complete wall force/torque yet.',
         'The first accepted BDF endpoint chord is NOT the actual PETSc startup derivative: TSBDF_Restart has a hidden half-step; n>=2 uses variable-step BDF2 rates from saved FE states.',
