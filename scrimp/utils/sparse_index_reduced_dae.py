@@ -405,17 +405,52 @@ def initialize_sparse_index_reduced_algebraic(system):
             raise ValueError(
                 "SCRIMP_DAE_RANK_REDUCED_REFERENCE must be 0 or 1"
             )
-        if reference_mode == "1":
+        distributed_mode = os.environ.get(
+            "SCRIMP_DAE_RANK_REDUCED_DISTRIBUTED", "0"
+        ).strip()
+        if distributed_mode not in ("0", "1"):
+            raise ValueError(
+                "SCRIMP_DAE_RANK_REDUCED_DISTRIBUTED must be 0 or 1"
+            )
+        if reference_mode == "1" and distributed_mode == "1":
+            raise ValueError(
+                "Choose exactly one #43 experimental rank-reduced backend"
+            )
+        if distributed_mode == "1":
+            from scrimp.utils.rank_reduced_distributed import (
+                solve_native_distributed_reduced,
+            )
+            # The returned vector holds native [zdot, reaction] entries,
+            # distributed by the original augmented *row* ownership.
+            # Its first n entries are in ORIGINAL model order. The
+            # destination may have a different column partition; PETSc
+            # handles any off-rank values at VecAssembly.
+            reduced = solve_native_distributed_reduced(
+                PETSc, mass, tangent, alg, augmented_rhs
+            )
+            try:
+                xlo, xhi = reduced.vector.getOwnershipRange()
+                augmented_solution.set(0.)
+                if xhi > xlo:
+                    augmented_solution.setValues(
+                        np.arange(xlo, xhi, dtype=PETSc.IntType),
+                        reduced.vector.getArray(readonly=True),
+                    )
+                augmented_solution.assemble()
+                reason = int(reduced.report["native_mumps_ksp_reason"])
+                iterations = int(reduced.report["native_mumps_ksp_iterations"])
+                report["rank_reduced_distributed"] = reduced.report
+            finally:
+                reduced.vector.destroy()
+            solver_type = "rank_reduced_distributed_slepc_mumps_experimental"
+        elif reference_mode == "1":
             from scrimp.utils.rank_reduced_reference import (
                 solve_native_serial_reference,
             )
             reduced = solve_native_serial_reference(
                 PETSc, mass, tangent, alg, augmented_rhs
             )
-            # This vector is [all n native rates; na reactions] in
-            # ORIGINAL PETSc index order, not a local dense-KKT layout.
-            # The existing acceptance code below still verifies the
-            # original IFunction and differentiated constraints.
+            # Historical bounded serial reference stays UNCHANGED.
             augmented_solution.setValues(
                 np.arange(n + len(alg), dtype=PETSc.IntType),
                 reduced.vector,
@@ -437,7 +472,7 @@ def initialize_sparse_index_reduced_algebraic(system):
             aug.mult(augmented_solution, augmented_error_vec)
             augmented_error_vec.axpy(-1., augmented_rhs)
             augmented_error = float(augmented_error_vec.norm())
-            if (reference_mode == "1" and augmented_error >
+            if ((reference_mode == "1" or distributed_mode == "1") and augmented_error >
                     1e-10*max(1., rhs_norm)):
                 # Do NOT refine a reduced-KKT result by subsequently
                 # solving the structurally singular *unreduced* KKT.
@@ -540,7 +575,13 @@ def initialize_sparse_index_reduced_algebraic(system):
             "native_final_algebraic_residual_l2": algebraic_final,
             "native_final_residual_l2": algebraic_final,
             "differentiated_constraint_residual_l2": tangency,
-            "hidden_constraint_count": None,
+            "hidden_constraint_count": (
+                report["rank_reduced_distributed"]["nullity_jaa"]
+                if distributed_mode == "1" else (
+                    report["rank_reduced_reference"]["nullity_jaa"]
+                    if reference_mode == "1" else None
+                )
+            ),
         })
         if (full_error > max(1e-9,10*target)
                 or tangency > max(1e-8,20*target)

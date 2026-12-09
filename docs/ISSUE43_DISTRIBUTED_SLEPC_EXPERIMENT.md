@@ -1,0 +1,132 @@
+# Issue #43 — experimental distributed PETSc/SLEPc rank-reduced initializer
+
+**Branch**: `research/sloshing-tank` only. **Release/master**: untouched.
+**Status**: implementation and source-only checks; **native MPI 1/2/4 pending**.
+The independently qualified serial reference remains available via
+`SCRIMP_DAE_RANK_REDUCED_REFERENCE=1`; the old sparse KKT is still the default.
+
+## Selection
+
+```bash
+SCRIMP_DAE_ALGEBRAIC_BACKEND=sparse \
+SCRIMP_DAE_RANK_REDUCED_DISTRIBUTED=1 \
+python sandbox/swe_moving_tank_scrimp.py ...
+```
+
+Set `SCRIMP_DAE_RANK_REDUCED_DISTRIBUTED=1` **only** for these research
+qualifications. The two #43 reference/distributed flags are mutually
+exclusive. Neither path activates automatically, and the algorithm imports
+`slepc4py` only when explicitly selected. The CLI for the tank remains
+the same, and no new physics-specific initializer is inserted.
+
+## Construction and numerical acceptance
+
+After the existing fixed-differential-data GetFEM projection, let
+`d` and `a` denote global native differential/algebraic indices.
+The same native `IFunction`, tangent, mass, and differentiated
+algebraic RHS feed the new backend. It rejects nonzero algebraic mass
+rows/columns through the pre-existing gate.
+
+1. Extract the **distributed** PETSc sparse blocks `Jaa`, `Jda`,
+   `Jad`, `Mdd` using index sets in native original order.
+2. Run independent **SLEPc SVDs** on `Jaa` and its explicit sparse
+   transpose. Collect at most `k_max+1` **smallest** singular
+   directions, with `k_max=8` by default, requiring a resolved first
+   nonzero singular value and a gap around a relative cutoff
+   `1e-10 * ||Jaa||_F`. The two independent nullities must agree.
+   Verify `||Jaa V||`, `||Jaa^T W||`, and basis orthogonality using
+   native PETSc matrix-vector products. **No dense global SVD**.
+3. Build sparse native PETSc AIJ of dimension `nd+k` with
+   `[Mdd, Jda V; W^T Jad, 0]` and RHS
+   `[-Fd, -W^T partial_t F_a]` using original projected
+   `augmented_rhs`. Null vectors remain distributed; the only
+   replicated data are **k scalar KKT coefficients**, not FE arrays.
+4. Factor with distributed PETSc/MUMPS. Check its *actual* reduced
+   residual, not only the KSP convergence reason.
+5. Reconstruct the reaction `V eta` and the differential rates.
+   Determine the algebraic rates by distributed zero-start PETSc LSQR
+   `Jaa adot = rhs_a - Jad xdot`, remove right-nullspace gauge
+   components, and verify this original algebraic range equation.
+6. Reconstruct the complete native-index `[zdot, reaction]`
+   vector. The existing SCRIMP sparse backend then independently
+   checks the **original (possibly singular) augmented KKT**,
+   the true original nonlinear `IFunction`, differentiated constraints,
+   bitwise preservation of prescribed differential initial data and
+   GetFEM/PETSc rollback on rejection. No hidden relaxation,
+   no pseudo-TS fallback, and no substitution for a physical TS solve.
+
+**Fail closed** on unresolved SVD, nullity beyond the configured cap,
+ambiguous rank cutoff, inconsistent left/right dimensions,
+uncertified nullspace vectors, singular reduced KKT, impossible
+algebraic-rate range, untrustworthy native residual or nonlinear
+initial state. SLEPc options may be supplied through prefixes
+`scrimp_dae_rank_right_` / `scrimp_dae_rank_left_`.
+PETSc reduced-LU and algebraic-LSQR prefixes are
+`scrimp_dae_rank_kkt_` / `scrimp_dae_rank_algebraic_`.
+
+**Important limitation:** computing smallest singular values close
+to zero can be difficult for iterative SLEPc SVD. This candidate
+uses SLEPc 3.26.1 interfaces (`setOperator`, `setDimensions`,
+`setWhichSingularTriplets`, `getSingularTriplet`).
+It may reject an otherwise compatible DAE until its spectral
+options and certificates are qualified. No claim is made that this
+first candidate scales to all large FE meshes or that all index-2
+systems are supported. The native gate below is **mandatory**.
+
+## Qualification: local-only sequence
+
+From `research/sloshing-tank` in Docker `/work`, with SCRIMP
+imported from the checked-out source:
+
+```bash
+python -m py_compile \
+  scrimp/utils/rank_reduced_distributed.py \
+  scrimp/utils/sparse_index_reduced_dae.py \
+  tests/test_rank_reduced_distributed.py
+python tests/test_rank_reduced_distributed.py
+```
+
+**First validate the library and MPI layouts independently of the tank**
+(the synthetic cases cover nullity 0, 1, 2 and a nonsymmetric
+algebraic block):
+
+```bash
+mpiexec -n 1 python tests/test_rank_reduced_distributed.py --native-smoke
+mpiexec -n 2 python tests/test_rank_reduced_distributed.py --native-smoke
+mpiexec -n 4 python tests/test_rank_reduced_distributed.py --native-smoke
+```
+
+**Do not run the physical tank until these three synthetic native
+gates pass.** Capture complete stdout and any Python tracebacks; do not
+relax the SLEPc rank cutoff or KSP tolerances to force success.
+
+If and only if those tests succeed, reproduce the known 658-DOF
+inviscid four-step problem in a fresh output directory:
+
+```bash
+SCRIMP_DAE_ALGEBRAIC_BACKEND=sparse \
+SCRIMP_DAE_RANK_REDUCED_DISTRIBUTED=1 \
+python sandbox/swe_moving_tank_scrimp.py \
+  --viscosity-form direct --scheme bdf \
+  --mesh-size 0.025 --degree-h 2 --degree-u 2 \
+  --quadrature-order 9 --nu 0 \
+  --dt 0.0005 --final-time 0.002 \
+  --output-dir sandbox/outputs/swe_moving_tank/issue43_distributed_mpi1
+```
+
+Repeat under `mpiexec -n 2` and `-n 4` **only after**
+MPI=1 validates the original KKT and IFunction. Compare all
+accepted-state fields/physics with the serial v0.6.1 and new
+unpatched serial reference. The serial algebraic gauge can differ;
+compare gauge-invariant physical rates and residuals as primary
+criteria. Also qualify inconsistent data, rollback, and unrelated
+non-tank DAE models before changing defaults.
+
+**Done locally so far**: Python compile and 8 source-only numerical
+rank/index/cutoff tests PASS; compile of the original sparse source
+can be rerun in Docker. **NOT DONE**: SLEPc/MUMPS native execution,
+MPI rank independence, physical BDF trajectory, profiling or
+comparison with original v0.6.1. All these claims remain pending.
+
+The BDF startup step quality and the spin-from-rest / hold / relax
+energy scenario are separate next phases after #43 is qualified.

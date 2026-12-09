@@ -97,3 +97,7 @@ license relaxing tolerances or changing prescribed physical data.
    physical study are distinct subsequent tasks.
 
 No beam, no SCRIMP release/version commitment, no automatic GitHub CI.
+
+## Experimental distributed backend (source staged; native MPI pending)
+
+See [`ISSUE43_DISTRIBUTED_SLEPC_EXPERIMENT.md`](ISSUE43_DISTRIBUTED_SLEPC_EXPERIMENT.md) for the opt-in PETSc/SLEPc solver, its limitations and MPI gate. The qualified `rank_reduced_reference.py` reference and the default sparse path remain intact. **No native qualification claimed yet.**
