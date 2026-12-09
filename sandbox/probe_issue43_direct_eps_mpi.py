@@ -63,6 +63,36 @@ def _extract_half(eigenvector, a, offset, side):
         source.destroy()
 
 
+
+def _classify_cyclic_halves(full_norm, left_norm, right_norm, eigen_defect):
+    """Accept only meaningful projected halves of a zero EPS eigenvector.
+
+    H(A)'s nullspace contains exact (w, 0) and (0, v) directions:
+    the absent half is roundoff, not an invalid kernel vector.
+    Check that distributed scatters conserve the vector's global norm
+    before rejecting negligible halves. This is a tiny-probe-specific
+    selection threshold; independent Gram and A/A^T checks remain strict.
+    """
+    values = np.asarray((full_norm, left_norm, right_norm, eigen_defect),
+                        dtype=float)
+    if (not np.all(np.isfinite(values)) or np.any(values < 0.)
+            or full_norm < 1e-12):
+        raise RuntimeError(f"Invalid projected EPS norms: {values.tolist()}")
+    norm_squared = full_norm**2
+    relative_error = abs(left_norm**2 + right_norm**2 - norm_squared) / norm_squared
+    if relative_error > 1e-9:
+        raise RuntimeError(
+            f"Distributed H(A) half scatters do not conserve EPS norm: "
+            f"relative_error={relative_error:.9g}")
+    # Sub-eigenpair-error components are not independent directions.
+    # Also suppress roundoff before normalizing for real Gram rank.
+    cutoff = max(1e-10 * full_norm, 10. * eigen_defect)
+    use_left, use_right = left_norm > cutoff, right_norm > cutoff
+    if not (use_left or use_right):
+        raise RuntimeError("Both halves of a normalized zero EPS mode vanished")
+    return use_left, use_right, cutoff
+
+
 def run_case(case):
     rank = PETSc.COMM_WORLD.getRank()
     a = _build_operator(case)
@@ -111,6 +141,8 @@ def run_case(case):
         hx = h.createVecLeft()
         null_eigenvalues = []
         nonzero_eigenvalues = []
+        raw_left, raw_right = [], []
+        skipped_left = skipped_right = 0
         try:
             for i in range(count):
                 lam = complex(eps.getEigenpair(i, x))
@@ -123,8 +155,28 @@ def run_case(case):
                                        f"lambda={lam}, defect={defect}")
                 if abs(lam) < 1e-9:
                     null_eigenvalues.append(lam)
-                    keep.append(_extract_half(x, a, 0, "left"))
-                    keep.append(_extract_half(x, a, 4, "right"))
+                    left = _extract_half(x, a, 0, "left")
+                    keep.append(left)
+                    right = _extract_half(x, a, 4, "right")
+                    keep.append(right)
+                    left_norm = float(left.norm())
+                    right_norm = float(right.norm())
+                    use_left, use_right, cutoff = _classify_cyclic_halves(
+                        float(x.norm()), left_norm, right_norm, defect)
+                    if use_left:
+                        raw_left.append(left)
+                    else:
+                        skipped_left += 1
+                    if use_right:
+                        raw_right.append(right)
+                    else:
+                        skipped_right += 1
+                    if rank == 0:
+                        print(f"  zero mode {i}: left_norm={left_norm:.3e} "
+                              f"right_norm={right_norm:.3e} "
+                              f"cutoff={cutoff:.3e} "
+                              f"kept_left={use_left} kept_right={use_right}",
+                              flush=True)
                 else:
                     nonzero_eigenvalues.append(lam)
         finally:
@@ -138,8 +190,10 @@ def run_case(case):
         if min(abs(z) for z in nonzero_eigenvalues) <= 1e-8:
             raise RuntimeError("No resolved positive spectral gap")
 
-        raw_left = keep[0::2]
-        raw_right = keep[1::2]
+        if not raw_left or not raw_right:
+            raise RuntimeError(
+                f"Incomplete cyclic nullspace projection: "
+                f"left={len(raw_left)}, right={len(raw_right)}")
         w, lw = _realify_null_basis(raw_left, "left", keep)
         v, rv = _realify_null_basis(raw_right, "right", keep)
         if len(w) != 2 or len(v) != 2:
@@ -158,6 +212,7 @@ def run_case(case):
                   f"max_null_defect={max(defects):.3e} "
                   f"left_candidates={lw['candidate_count']} "
                   f"right_candidates={rv['candidate_count']} "
+                  f"skipped_zero_halves={skipped_left}/{skipped_right} "
                   f"projector_overlap={overlap:.9g}", flush=True)
     finally:
         for obj in reversed(keep):
