@@ -183,6 +183,37 @@ def test_spinup_synthetic_evidence() -> None:
         pair=render_spinup_form_comparison({"data":synthetic},
                                             {"data":synthetic},folder)
         assert (folder/pair).stat().st_size>1000
+        settings={"scheme":"bdf","mesh_size":.1,"degree_h":2,
+                  "degree_u":2,"quadrature_order":9,"dt":.002,
+                  "final_time":50.,"points":101,"physics_preset":"research"}
+        for label,substeps in (("standard",1),("refined",4)):
+            case=folder/label
+            native=case/"native"
+            native.mkdir(parents=True)
+            np.savez_compressed(native/"fields.npz",**synthetic)
+            (native/"parameters.json").write_text(
+                json.dumps(asdict(cfg)),encoding="utf-8")
+            (case/"report.json").write_text(
+                json.dumps({"status":"PASS_NATIVE_SOLVE_WITH_DIAGNOSTICS",
+                            "configuration":dict(settings,
+                                                 bdf_startup_substeps=substeps)}),
+                encoding="utf-8")
+        image=render_spinup_startup_comparison(
+            folder/"standard",folder/"refined")
+        assert (folder/"refined"/image).stat().st_size>1000
+        # A wrong FE layout or time step must NEVER produce a purported
+        # controlled BDF comparison.
+        wrong=folder/"refined"/"report.json"
+        report=json.loads(wrong.read_text(encoding="utf-8"))
+        report["configuration"]["dt"]=.01
+        wrong.write_text(json.dumps(report),encoding="utf-8")
+        try:
+            render_spinup_startup_comparison(
+                folder/"standard",folder/"refined")
+        except ValueError as exc:
+            assert "mismatched FE/BDF" in str(exc)
+        else:
+            raise AssertionError("Reject invalid BDF startup comparison")
     print("[OK] Spin-up torque/work/energy, flat rest, reference parabola, "
           "unreached flag and saved-state PNG/GIF")
 
