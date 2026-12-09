@@ -653,6 +653,32 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
                 keep.extend(ww)
             w,v,left_orthogonalization,right_orthogonalization,null_defects = (
                 _certify_real_nullspaces(aa,sv,st,vv,ww,norm,cutoff,cap,keep))
+        polish_report={"enabled":False}
+        if spectral_engine == "eps":
+            null_polish=os.environ.get(
+                "SCRIMP_DAE_RANK_NULL_POLISH","0").strip()
+            if null_polish not in ("0","1"):
+                raise UnsupportedDistributedRankReduction(
+                    "SCRIMP_DAE_RANK_NULL_POLISH must be 0 or 1")
+            if null_polish == "1":
+                from scrimp.utils.rank_reduced_algebraic_bordered import (
+                    polish_bordered_null_bases,
+                )
+                w,v,polish_report=polish_bordered_null_bases(
+                    aa,w,v,keep)
+                null_defects=_certify_null_bases(aa,w,v,1e-11)
+                if jac.getComm().getRank() == 0:
+                    print(
+                        "ISSUE43_EPS_POLISH "
+                        f"nullity={len(v)} "
+                        f"pre_null_max_defect="
+                        f"{polish_report['pre_null_max_defect']:.9g} "
+                        f"post_null_max_defect="
+                        f"{polish_report['post_null_max_defect']:.9g} "
+                        f"bordered_max_defect="
+                        f"{polish_report.get('bordered_max_defect',0.):.9g}",
+                        flush=True,
+                    )
         if spectral_engine == "eps" and jac.getComm().getRank() == 0:
             print(
                 "ISSUE43_EPS_SPECTRAL "
@@ -717,6 +743,7 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
             'hermitian_eps_first_positive_gap':eps_diagnostics.get('spectral_gap'),
             'hermitian_eps_attempts':eps_diagnostics.get('attempts',[]),
             'nullspace_residuals':null_defects,
+            'nullspace_polishing':polish_report,
             'imaginary_original_operator_max_abs':imaginary_operator_max,
             'left_nullspace_orthogonalization':left_orthogonalization,
             'right_nullspace_orthogonalization':right_orthogonalization,
