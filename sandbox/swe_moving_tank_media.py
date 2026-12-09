@@ -533,7 +533,7 @@ def render_time_study_report(directory: Path) -> None:
                 '<th>Final ledger (mJ)</th><th>Post-start BDF power residual (W)</th>'
                 '<th>First-step candidate residual bound (W)</th></tr>')
     for r in sorted(rows,key=lambda a:(-a['dt_s'],a['formulation'])):
-        body.append(f'<tr><td>{r["dt_s"]:.6g}</td><td>{html.escape(r["formulation"])}</td>'
+        body.append(f'<tr><td>{r["dt_s"]:.6g}</td><td>{html.escape(canonical_viscosity_form(r["formulation"]))}</td>'
                     f'<td>{1e3*r["final_energy_accepted_trap_defect_J"]:.8g}</td>'
                     f'<td>{r["max_abs_BDF_candidate_power_residual_after_startup_W"]:.5g}</td>'
                     f'<td>{r["max_abs_BDF_candidate_power_residual_W"]:.5g}</td></tr>')
