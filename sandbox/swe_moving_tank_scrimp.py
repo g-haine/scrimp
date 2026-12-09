@@ -1582,6 +1582,50 @@ def native_current_volume(getfem, integration_method, model, expression: str) ->
     )
 
 
+def append_native_weak_momentum_diagnostics(rows, *, index, gf, afem, qfem,
+                                           a, qdot, mesh, volume, cfg,
+                                           is_port, mass_term, eh_term) -> None:
+    """Append phi=1 and phi=xi GetFEM weak-momentum moments at one saved state.
+
+    ``mass_term`` and ``eh_term`` are evaluated in the calling routine on
+    the SAME accepted state as the active GetFEM ``volume`` integration.
+    No wall reaction inference is made here; these are weak projections.
+    """
+    yl=rows[index]['Y_weak_L_N']; yr=rows[index]['Y_weak_R_N']
+    const=weak_longitudinal_moment_balance(
+        mass_term,eh_term,0.0,yl,yr,length=cfg.length,test='constant')
+    rows[index]['q_const_BDF_mass_N']=mass_term
+    rows[index]['q_const_eh_grad_N']=eh_term
+    rows[index]['q_const_reconstructed_residual_N']=const['residual']
+    rows[index]['q_const_derivative_kind']='BE candidate' if index==1 else 'BDF2 candidate'
+
+    # Independent *spatial moment* test: phi=xi. All contributions
+    # here have units N*m. For the direct brick the viscous weak
+    # term is 4*rho*nu*alpha_h*Grad(e_u); the port brick uses the
+    # ACTUAL native DG1 e_r. Neither contribution is a boundary flux.
+    q_linear=integrated_fe_product(gf,((afem,a),(qfem,qdot)),mesh,
+        coordinate_power=1,coordinate_center=0.5*cfg.length)
+    eh_linear=volume('xi*alpha_h*Grad(e_h)')
+    visc_linear=(volume('e_r') if is_port else
+                 volume('4*rho*nu*alpha_h*Grad(e_u)'))
+    linear=weak_longitudinal_moment_balance(
+        q_linear,eh_linear,visc_linear,yl,yr,
+        length=cfg.length,test='linear')
+    rows[index].update({
+        'q_const_BDF_weak_bulk_N':const['bulk'],
+        'q_const_BDF_weak_wall_N':const['wall'],
+        'q_const_BDF_weak_scale_N':const['scale'],
+        'q_linear_BDF_mass_Nm':q_linear,
+        'q_linear_eh_grad_Nm':eh_linear,
+        'q_linear_resistive_weak_Nm':visc_linear,
+        'q_linear_BDF_weak_bulk_Nm':linear['bulk'],
+        'q_linear_BDF_weak_wall_Nm':linear['wall'],
+        'q_linear_BDF_weak_residual_Nm':linear['residual'],
+        'q_linear_BDF_weak_scale_Nm':linear['scale'],
+        'q_weak_test_status':'BE startup candidate' if index==1 else 'BDF2 accepted-state candidate',
+    })
+
+
 def native_energy_and_walls(system, cfg, times, states, *, degree_h, degree_u, is_port, scheme="bdf"):
     """Collect GetFEM-integrated Hamiltonian and independently traced wall data."""
     import getfem as gf
@@ -1673,39 +1717,11 @@ def native_energy_and_walls(system, cfg, times, states, *, degree_h, degree_u, i
             # not require modifying, integrating by parts, or reassembling
             # any SCRIMP brick. Candidate rates use saved-state BE/BDF2.
             # ------------------------------------------------------------
-            yl=out[i]['Y_weak_L_N']; yr=out[i]['Y_weak_R_N']
-            const=weak_longitudinal_moment_balance(
-                mass_term,eh_term,0.0,yl,yr,length=cfg.length,test='constant')
-            out[i]['q_const_BDF_mass_N']=mass_term
-            out[i]['q_const_eh_grad_N']=eh_term
-            out[i]['q_const_reconstructed_residual_N']=const['residual']
-            out[i]['q_const_derivative_kind']='BE candidate' if i==1 else 'BDF2 candidate'
-
-            # Independent *spatial moment* test: phi=xi. All contributions
-            # here have units N*m. For the direct brick the viscous weak
-            # term is 4*rho*nu*alpha_h*Grad(e_u); the port brick uses the
-            # ACTUAL native DG1 e_r. Neither contribution is a boundary flux.
-            q_linear=integrated_fe_product(gf,((afem,a),(qfem,qdot)),mesh,
-                coordinate_power=1,coordinate_center=0.5*cfg.length)
-            eh_linear=volume('xi*alpha_h*Grad(e_h)')
-            visc_linear=(volume('e_r') if is_port else
-                         volume('4*rho*nu*alpha_h*Grad(e_u)'))
-            linear=weak_longitudinal_moment_balance(
-                q_linear,eh_linear,visc_linear,yl,yr,
-                length=cfg.length,test='linear')
-            out[i].update({
-                'q_const_BDF_weak_bulk_N':const['bulk'],
-                'q_const_BDF_weak_wall_N':const['wall'],
-                'q_const_BDF_weak_scale_N':const['scale'],
-                'q_linear_BDF_mass_Nm':q_linear,
-                'q_linear_eh_grad_Nm':eh_linear,
-                'q_linear_resistive_weak_Nm':visc_linear,
-                'q_linear_BDF_weak_bulk_Nm':linear['bulk'],
-                'q_linear_BDF_weak_wall_Nm':linear['wall'],
-                'q_linear_BDF_weak_residual_Nm':linear['residual'],
-                'q_linear_BDF_weak_scale_Nm':linear['scale'],
-                'q_weak_test_status':'BE startup candidate' if i==1 else 'BDF2 accepted-state candidate',
-            })
+            append_native_weak_momentum_diagnostics(
+                out, index=i, gf=gf, afem=afem, qfem=qfem,
+                a=a, qdot=qdot, mesh=mesh, volume=volume, cfg=cfg,
+                is_port=is_port, mass_term=mass_term, eh_term=eh_term,
+            )
 
             # ------------------------------------------------------------
             # Instantaneous *semi-discrete* power diagnostic: native FE

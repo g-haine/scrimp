@@ -271,3 +271,53 @@ explicit parameter passing; no GetFEM brick or solver logic changes.
 BDF qualification with a fresh output directory and compare its output
 to `p1c2_qualification.zip`. Do not present differential mock testing
 as a genuine GetFEM/PETSc solve. Beam work is entirely excluded.
+
+## P1-C3 native gate PASS; P1-C4 weak-momentum extraction (9 December 2026)
+
+### P1-C3 — native qualification
+
+The user supplied `p1c3_qualification.zip` from source SHA-256
+`9b3f53907ccc0edf73a130cd18da6c5a7af419aa68c88bcde6658433779fd0a8`.
+Comparison against `p1c2_qualification.zip` gives **31/34 files
+identical byte-for-byte**: trajectories, weak-momentum and power CSVs,
+numerical summaries, all 14 PNGs and HTML. The remaining files are
+`report.json` (only source SHA and output directory changed) and two
+SCRIMP runtime logs. Both systems have 20 accepted BDF steps, 0
+rejections and 0 Newton failures (direct 178 DOFs, PFEM 258 DOFs).
+
+After startup, maximum weak residuals remain
+`2.7112029288e-10 / 2.9297864135e-10 N` (`phi=1`) and
+`1.0512923865e-11 / 1.1441292358e-11 N m` (`phi=xi`);
+power residual maxima are `3.4916770e-9 / 4.7231765e-9 W`
+(direct/PFEM). **P1-C3 native gate PASS** for the fixed serial case.
+
+### P1-C4 — isolating the two weak projections
+
+The test-function `phi=1` and `phi=xi` diagnostic block is extracted
+to `append_native_weak_momentum_diagnostics()`. The caller still
+computes `mass_term=integrated_alpha_qdot(...)` and
+`eh_term=integrated_alpha_eh_x(..., eh_now,...)` at the restored
+time index; the existing structural co-state safeguard remains
+in the caller. The helper receives the active GetFEM volume
+integration closure and preserves each sign, weak effort and
+viscosity contribution, BDF startup status, and output dictionary key.
+
+- Git object SHA of the original 34-line block is
+  `ea5cabddcb00d95361edcd0a65c8ed78bcf831c3`, identical
+  between the latest GitHub P1-C3 source and the baseline used for
+  local code transformation tests.
+- A local transformed copy of that qualified baseline passes
+  Python compilation and the full solver-free `--self-test`;
+  AST comparison shows only the original `native_energy_and_walls`
+  is altered, with one new helper. Pure helper fixture tests cover
+  both viscosity choices and the two weak functions.
+- This is **not** a fresh test on the complete P1-C4 GitHub file:
+  the full `py_compile`, `--self-test` and GetFEM/PETSc native
+  qualification must be run in the user's Docker.
+- P1-C4 SHA-256:
+  `56c6ff04ed4af3915db4e698fee34df109d2997bdab0cae68b2b90778760af83`;
+  Git blob `32a905b6352f28e7abf28d913319a8b8f22cf149`.
+
+No model, state, GetFEM brick, time-step scheme, physical wall-force
+interpretation, data key or output schema was intentionally changed.
+**P1-C4 status: published for qualification, NOT yet native-qualified.**
