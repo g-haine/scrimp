@@ -182,3 +182,99 @@ SCRIMP-wide structure audit.
 **Immediate scientific goal after native qualification:** produce
 a convincing, reproducible fluid+tank simulation and verify only the
 physical/numerical diagnostics pertinent to that simulation.
+
+## 9 December 2026 — improving the first physical BDF2 interval (research opt-in)
+
+**Key correction to our earlier interpretation**: PETSc 3.26.1
+`TSSolve()` starts with `steprestart=true`; its
+`TSBDF_Restart()` solves one **internal BDF1 half-step** at
+`t_0+dt/2` and then solves **BDF2 to the first accepted endpoint**
+`t_0+dt`. It is **not** a single full-size BE step. The research
+driver's former `i=1` backward difference
+`(z_1-z_0)/dt` is only an *accepted-endpoint chord*, **not**
+the actual PETSc startup derivative. Therefore the historical
+`0.695029554 W` first-step *candidate power residual* was
+not a rigorous measurement of PETSc's BDF startup residual.
+The bona fide accepted-node energy ledger nevertheless has
+a pronounced initial contribution: `-0.0006948524657588899 J`
+at `t=0.002 s`, versus `-0.0010688466553997523 J` at
+`t=0.04 s`, in the *qualified* viscous PFEM baseline. The
+first interval accounts for ~65% of the final ledger defect
+in magnitude, motivating a controlled startup refinement.
+This finite-step ledger is **not** an exact PETSc internal-stage
+Hamiltonian law.
+
+**One selectable research hypothesis without replacing PETSc's BDF2**:
+`--bdf-startup-substeps {1,2,4}` (default 1 unchanged).
+For `s=2`, PETSc integrates the original first physical interval
+`[0,0.002]` as **two genuine accepted steps at 0.001 s**,
+then the same live TS resumes with `dt=0.002 s`.
+For `s=4`, four accepted 0.0005-s steps precede the
+return to `dt=0.002 s`. It retains PETSc's own BDF multistep
+history and its original nonlinear/DAE/KKT/physical acceptance
+gates: no fake stages, private PETSc history injection,
+post-solve correction or custom ODE solver. An actual
+`TS.setPostStep()` callback restores dt once the first
+physical interval has reached `t_0+dt`. The library's
+experimental `DPHS.set_time_scheme(bdf_startup_substeps=s)`
+consumes the option before creating PETSc.Options(), so it
+does not pollute global solver options. The driver uses its
+existing `DPHS.solution` and `save_native_states`; the
+new accepted first-interval states are SAVED with
+`dt_save=dt/s` and **never interpolated**.
+
+For scientifically faithful postprocessing, the established
+`bdf2_first_derivative()` now uses variable-step BDF2
+coefficients
+```text
+h=t_i-t_{i-1}, g=t_{i-1}-t_{i-2}
+d_t z_i ≈ (2h+g)/(h(h+g)) z_i
+        - (h+g)/(hg) z_{i-1}
+        + h/(g(h+g)) z_{i-2}.
+```
+For `h≈g` its previous and already-qualified uniform
+formula is preserved exactly. The first accepted-state derivative
+is explicitly labeled as an **endpoint chord (not PETSc startup)**
+rather than misleadingly called a BE step. Source-only regression
+checks protect the schedule and quadratic exactness of both
+uniform/variable-step derivatives, and existing chart captions
+were corrected. The three-level temporal-study driver propagates
+the selected startup schedule and validates the expected saved
+state count `nsteps+s`.
+
+**New implementation has NOT yet passed native PETSc/GetFEM
+tests.** Proposed quick PFEM-only pilot:
+```bash
+SCRIMP_DAE_ALGEBRAIC_BACKEND=sparse \
+SCRIMP_DAE_RANK_REDUCED_REFERENCE=0 \
+SCRIMP_DAE_RANK_REDUCED_DISTRIBUTED=1 \
+SCRIMP_DAE_RANK_SPECTRAL_ENGINE=eps \
+SCRIMP_DAE_RANK_EPS_SHIFT=2e-6 \
+SCRIMP_DAE_RANK_EPS_TOL=1e-14 \
+SCRIMP_DAE_RANK_NULL_POLISH=1 \
+SCRIMP_DAE_RANK_ALGEBRAIC_RATE_SOLVER=bordered_mumps \
+mpiexec -n 1 python -u sandbox/swe_moving_tank_scrimp.py \
+    --viscosity-form pfem --wall-audit --scheme bdf \
+    --mesh-size 0.1 --degree-h 2 --degree-u 2 \
+    --quadrature-order 9 --nu 0.001 \
+    --dt 0.002 --final-time 0.04 \
+    --bdf-startup-substeps 2 \
+    --output-dir sandbox/outputs/swe_moving_tank/startup_refined_pfem_s2
+```
+Compare *actual* accepted-node ledger defects at
+`t=.002` and `t=.04` with the immutable serial baseline
+`issue43_viscous_pfem_direct_final_parity/pfem/`.
+Run the existing `sandbox/swe_moving_tank_tests.py
+--check-output` only after a native PASS. First inspect
+`TANK_BDF_STARTUP` and verify the full 0.002-s step is
+restored and the saved time grid is
+`0,.001,.002,.004,...,.04` (22 states for `s=2`).
+Then qualify the direct/PFEM joint parity, and optionally
+repeat with `s=4` if s=2 shows a reduction in ledger and
+stable physical constraints. Do **not** assume any improvement
+until native evidence has passed.
+
+The independent generic EPS/DAE initializer's eventual integration
+into `master` is postponed at the user's request; all current
+tank startup research stays on `research/sloshing-tank`,
+with `[skip ci]`, no GitHub Actions, and no release changes.
