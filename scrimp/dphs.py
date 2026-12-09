@@ -3266,24 +3266,51 @@ class DPHS:
             t0 = float(self.time_scheme["t_0"])
             dt_base = float(self.time_scheme["dt"])
             tf = float(self.time_scheme["t_f"])
-            if tf < t0 + dt_base - 1e-12 * max(1., abs(t0), abs(tf)):
-                raise ValueError("Refined BDF startup requires final_time >= t0 + dt")
+            # A direct jump from dt/4 to dt gives adjacent BDF2
+            # step ratio 4. Use a short intermediate dt/2 interval for
+            # the s=4 experiment, keeping consecutive ratios <= 2.
+            last_startup_end = t0 + (2 if startup_substeps == 4 else 1) * dt_base
+            if tf < last_startup_end - 1e-12 * max(1., abs(t0), abs(tf)):
+                raise ValueError(
+                    "Refined BDF startup requires final_time >= "
+                    "t0 + (2 if substeps==4 else 1)*dt")
             refined_dt = dt_base / startup_substeps
             TS.setTimeStep(refined_dt)
             self.last_bdf_startup_report["refined_dt"] = refined_dt
             self.last_bdf_startup_report["restored"] = False
+            if startup_substeps == 4:
+                self.last_bdf_startup_report["intermediate_dt"] = dt_base / 2
             def restore_bdf_dt_after_first_interval(ts):
-                # Called after an accepted TS step, before the next one.
-                # PETSc retains the genuine solutions at all substeps.
-                if (int(ts.getStepNumber()) == startup_substeps):
-                    reached = float(ts.getTime())
-                    if abs(reached - (t0 + dt_base)) > 1e-11 * max(1., abs(reached)):
+                # Called after a genuine accepted PETSc step.
+                # The s=2 path is unchanged from the native-qualified
+                # result: 2 x dt/2 then restore full dt.
+                nsteps = int(ts.getStepNumber())
+                reached = float(ts.getTime())
+                if startup_substeps == 4 and nsteps == 4:
+                    expected = t0 + dt_base
+                    if abs(reached - expected) > 1e-11 * max(1., abs(expected)):
                         raise RuntimeError(
-                            "Native BDF startup did not reach first full dt: "
-                            f"reached {reached:.17g}, expected {t0 + dt_base:.17g}")
+                            f"Native BDF startup expected {expected:.17g}, "
+                            f"got {reached:.17g}")
+                    ts.setTimeStep(dt_base / 2)
+                    self.last_bdf_startup_report["first_interval_end"] = reached
+                    if rank == 0:
+                        print(
+                            "TANK_BDF_STARTUP_RAMP "
+                            f"substeps=4 refined_dt={refined_dt:.9g} "
+                            f"intermediate_dt={dt_base / 2:.9g} "
+                            f"t={reached:.9g}",flush=True)
+                if nsteps == (6 if startup_substeps == 4 else 2):
+                    expected = last_startup_end
+                    if abs(reached - expected) > 1e-11 * max(1., abs(expected)):
+                        raise RuntimeError(
+                            f"Native BDF startup expected {expected:.17g}, "
+                            f"got {reached:.17g}")
                     ts.setTimeStep(dt_base)
                     self.last_bdf_startup_report["restored"] = True
-                    self.last_bdf_startup_report["first_interval_end"] = reached
+                    self.last_bdf_startup_report["restored_at"] = reached
+                    self.last_bdf_startup_report.setdefault(
+                        "first_interval_end", t0 + dt_base)
                     if rank == 0:
                         print(
                             "TANK_BDF_STARTUP "
