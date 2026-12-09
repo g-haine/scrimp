@@ -1502,6 +1502,59 @@ def append_native_wall_diagnostics(row, *, gf, im, model, mesh, afem, qfem, pfem
                                 +row['e_r_wall_R_N']*row['u_wall_R_mps'])
 
 
+def append_native_bdf_power_diagnostics(rows, *, index, gf, model,
+                                        efem, afem, ufem, qfem,
+                                        history, tarr, mesh, a,
+                                        eh_now, eu_now, is_port) -> None:
+    """Append saved-state BDF Hamiltonian/power diagnostics to one row.
+
+    This is not a PETSc-internal stage or startup rate. Caller has just
+    restored the accepted time ``index``, checked the matching stored
+    co-states, and appended both longitudinal weak-momentum moments.
+    Operate on the same mutable GetFEM model and preserve every numeric
+    expression and output key of the qualified P1-C2 implementation.
+    """
+    rates={name:bdf2_first_derivative(
+        [h[name] for h in history],tarr,index)
+        for name in ('alpha_h','alpha_u','P','D','Ptheta','theta')}
+    # Explicitly indexed co-state coefficients FIX the v0.4 bug.
+    # In particular, NEVER use `ehcoef` from the last iteration
+    # of the preceding loop: it belongs to t_final, not t_n.
+    power_h=integrated_fe_product(gf,(
+        (efem,eh_now),(afem,rates['alpha_h'])),mesh)
+    power_q=integrated_fe_product(gf,(
+        (afem,a),(ufem,eu_now),(qfem,rates['alpha_u'])),mesh)
+    eP=real_scalar(model.variable('e_P'),'e_P')
+    eD=real_scalar(model.variable('e_D'),'e_D')
+    ePt=real_scalar(model.variable('e_Ptheta'),'e_Ptheta')
+    etheta=real_scalar(model.variable('e_theta'),'e_theta')
+    scalar_power=(eP*float(rates['P'][0])
+                  +eD*float(rates['D'][0])
+                  +ePt*float(rates['Ptheta'][0])
+                  +etheta*float(rates['theta'][0]))
+    Hdot=power_h+power_q+scalar_power
+    expected=rows[index]['P_external_W']-rows[index][
+        'P_diss_port_W' if is_port else 'P_diss_gradient_W']
+    # The power delivered by the closed-wall multipliers, which
+    # is zero when the relative wall constraints are satisfied.
+    expected+=rows[index]['P_Y_relative_W']
+    # The derivative of the scalar *energy samples* is not the
+    # functional Hamiltonian pairing at finite dt. Their difference
+    # exhibits the discrete nonlinear chain-rule defect explicitly.
+    Hdiff=bdf2_first_derivative(
+        [row['H_native_J'] for row in rows],tarr,index)
+    rows[index].update({
+        'P_Hdot_BDF_candidate_W':float(Hdot),
+        'P_Hdot_area_BDF_candidate_W':float(power_h),
+        'P_Hdot_longitudinal_BDF_candidate_W':float(power_q),
+        'P_Hdot_lumped_BDF_candidate_W':float(scalar_power),
+        'P_port_balance_target_W':float(expected),
+        'P_port_balance_BDF_candidate_residual_W':float(Hdot-expected),
+        'P_Hsample_BDF_candidate_W':float(Hdiff),
+        'P_chain_rule_BDF_candidate_defect_W':float(Hdiff-Hdot),
+    })
+
+
 def native_fe_state_snapshot(model) -> dict[str, np.ndarray]:
     """Copy the ACTUAL accepted GetFEM coefficients and co-states.
 
@@ -1664,45 +1717,12 @@ def native_energy_and_walls(system, cfg, times, states, *, degree_h, degree_u, i
             # The physical test is whether the BDF candidate rates are
             # compatible with the native weak port-Hamiltonian balance.
             # ------------------------------------------------------------
-            rates={name:bdf2_first_derivative(
-                [h[name] for h in history],tarr,i)
-                for name in ('alpha_h','alpha_u','P','D','Ptheta','theta')}
-            # Explicitly indexed co-state coefficients FIX the v0.4 bug.
-            # In particular, NEVER use `ehcoef` from the last iteration
-            # of the preceding loop: it belongs to t_final, not t_n.
-            power_h=integrated_fe_product(gf,(
-                (efem,eh_now),(afem,rates['alpha_h'])),mesh)
-            power_q=integrated_fe_product(gf,(
-                (afem,a),(ufem,eu_now),(qfem,rates['alpha_u'])),mesh)
-            eP=real_scalar(model.variable('e_P'),'e_P')
-            eD=real_scalar(model.variable('e_D'),'e_D')
-            ePt=real_scalar(model.variable('e_Ptheta'),'e_Ptheta')
-            etheta=real_scalar(model.variable('e_theta'),'e_theta')
-            scalar_power=(eP*float(rates['P'][0])
-                          +eD*float(rates['D'][0])
-                          +ePt*float(rates['Ptheta'][0])
-                          +etheta*float(rates['theta'][0]))
-            Hdot=power_h+power_q+scalar_power
-            expected=out[i]['P_external_W']-out[i][
-                'P_diss_port_W' if is_port else 'P_diss_gradient_W']
-            # The power delivered by the closed-wall multipliers, which
-            # is zero when the relative wall constraints are satisfied.
-            expected+=out[i]['P_Y_relative_W']
-            # The derivative of the scalar *energy samples* is not the
-            # functional Hamiltonian pairing at finite dt. Their difference
-            # exhibits the discrete nonlinear chain-rule defect explicitly.
-            Hdiff=bdf2_first_derivative(
-                [row['H_native_J'] for row in out],tarr,i)
-            out[i].update({
-                'P_Hdot_BDF_candidate_W':float(Hdot),
-                'P_Hdot_area_BDF_candidate_W':float(power_h),
-                'P_Hdot_longitudinal_BDF_candidate_W':float(power_q),
-                'P_Hdot_lumped_BDF_candidate_W':float(scalar_power),
-                'P_port_balance_target_W':float(expected),
-                'P_port_balance_BDF_candidate_residual_W':float(Hdot-expected),
-                'P_Hsample_BDF_candidate_W':float(Hdiff),
-                'P_chain_rule_BDF_candidate_defect_W':float(Hdiff-Hdot),
-            })
+            append_native_bdf_power_diagnostics(
+                out, index=i, gf=gf, model=model,
+                efem=efem, afem=afem, ufem=ufem, qfem=qfem,
+                history=history, tarr=tarr, mesh=mesh, a=a,
+                eh_now=eh_now, eu_now=eu_now, is_port=is_port,
+            )
     defl=[r['H_native_J'] for r in out]
     pw=[r['P_external_W'] for r in out]
     diss=[r['P_diss_port_W'] if is_port else r['P_diss_gradient_W'] for r in out]

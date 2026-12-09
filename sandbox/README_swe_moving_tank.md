@@ -132,6 +132,23 @@ equivalence remains a **pending native gate** for this particular commit.
 
 P1-C2 SHA-256: `65be84675567b1845b2d8147bf3e9260cca9bd897951aa3719c7275f2e3bc104`
 
+## P1-C2 native qualified; P1-C3 BDF power extraction pending native run (9 December 2026)
+
+`p1c2_qualification.zip` matches `p1c_qualification.zip`
+**byte-for-byte for 31 of 34 common files**; only solver logs and
+source/path metadata differ. Thus the wall-diagnostic extraction
+has completed the reference native direct/PFEM qualification.
+
+The current branch additionally isolates the saved-state BDF
+Hamiltonian/power and chain-rule diagnostics as
+`append_native_bdf_power_diagnostics()`. The same FE co-states,
+accepted-node derivatives, expressions and output keys are retained.
+Offline tests and four differential mock GetFEM runs pass. However,
+**P1-C3 still requires a genuine native GetFEM/PETSc run.**
+
+Current P1-C3 source SHA-256:
+`9b3f53907ccc0edf73a130cd18da6c5a7af419aa68c88bcde6658433779fd0a8`.
+
 ## Next code step (P1)
 
 Audit and simplify the **single** canonical Python source, with no numerical

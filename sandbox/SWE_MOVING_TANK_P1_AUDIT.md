@@ -218,3 +218,56 @@ wall reaction or flux boundary model has been introduced.**
   solver qualification.
 
 No beam tasks are included in P1-C2.
+
+## P1-C2 native qualification and P1-C3 BDF power extraction (9 December 2026)
+
+### P1-C2 native result — qualified
+
+The user supplied `p1c2_qualification.zip` generated from precisely
+`65be84675567b1845b2d8147bf3e9260cca9bd897951aa3719c7275f2e3bc104`.
+Compared with `p1c_qualification.zip`, **31 of 34 files are
+byte-for-byte identical**. Unchanged files include both
+`fields.npz` series, weak-momentum CSVs, numerical JSON/metrics,
+all 14 PNGs, and `index.html`. The two `scrimp.log` files
+contain timing/path differences; `report.json` differs only in the
+source SHA-256 and output directory. Both solutions complete 20 BDF
+steps without solver failures. P1-C2 preserves the exact P1-C1
+post-startup weak residual and power values.
+
+**P1-C2 native reference: PASS**, subject to the same fixed short serial
+scenario and the known limitations of reconstructed accepted-state BDF
+diagnostics (not the PETSc internal TS-stage derivatives).
+
+### P1-C3 prepared — saved-state BDF power diagnostic extraction
+
+The existing accepted-node FE Hamiltonian pairing, scalar generalized
+power, target port power, sampled-energy BDF derivative and chain-rule
+defect have been moved *verbatim in arithmetic and order of calls* from
+`native_energy_and_walls()` into
+`append_native_bdf_power_diagnostics()`. The original function
+restores the saved state, checks time-matched `e_h` and `e_u`,
+computes both weak momentum tests, then calls the new helper on the
+**same active GetFEM model**. It preserves all output field names,
+the two-pass state replay and the BE-candidate/BDF2 provenance
+distinction. The change is only in Python function ownership and
+explicit parameter passing; no GetFEM brick or solver logic changes.
+
+- Source AST: only pre-existing `native_energy_and_walls` changes;
+  one function is newly added. The existing AST guard requiring
+  `integrated_alpha_eh_x(..., eh_now,...)` remains in the caller
+  and passes.
+- `py_compile` and full `--self-test` PASS offline.
+- Differential replay using a mutable mock GetFEM compares
+  **every diagnostic value exactly** between P1-C2 and P1-C3:
+  direct/PFEM x BDF/CN, four saved times each.
+- Both archived native direct/PFEM field sets were replayed with
+  `export_report`; CSV, JSON, NPZ, TXT and PNG outputs remain
+  byte-identical.
+- P1-C3 source SHA-256:
+  `9b3f53907ccc0edf73a130cd18da6c5a7af419aa68c88bcde6658433779fd0a8`.
+  Git blob: `21cd87d091fb60226df2ee849880b6d9733cc352`.
+
+**P1-C3 native gate: PENDING.** Repeat the fixed 20-step direct/PFEM
+BDF qualification with a fresh output directory and compare its output
+to `p1c2_qualification.zip`. Do not present differential mock testing
+as a genuine GetFEM/PETSc solve. Beam work is entirely excluded.
