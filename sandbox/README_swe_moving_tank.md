@@ -384,3 +384,94 @@ The user's request explicitly defers final generalized
 initializer qualification/master integration. Continue only
 `research/sloshing-tank` and commits `[skip ci]`; do
 not spend GitHub Actions or touch releases/master.
+
+## 9 December 2026 — native BDF2 four-substep ramp qualified
+
+The user ran the full real viscosity-PFEM moving-tank system
+(`h=0.1, CG2/CG2-DG1, quadrature=9, nu=0.001, BDF2 dt=0.002, T=0.04`)
+with the *research-only*, opt-in `--bdf-startup-substeps 4`.
+**Source compilation, existing offline self-test, original algebraic DAE
+certificate, native PETSc BDF2 solve, all original wall/energy diagnostics,
+and existing saved native-output checker PASS.**
+
+```text
+EPS Jaa=172 nullity=2:
+  null defect 1.8847123e-10 -> 7.48294351e-18
+  original reduced KKT residual=5.20732129e-14
+  true original initial algebraic residual=2.56904819e-13
+TANK_BDF_STARTUP_RAMP substeps=4 refined_dt=0.0005
+                       intermediate_dt=0.001 t=0.002
+TANK_BDF_STARTUP substeps=4 refined_dt=0.0005
+                  restored_dt=0.002 t=0.004
+Steps: 24 (0 rejected, 0 nonlinear failures)
+UNIFIED STATUS: PASS_NATIVE_SOLVE_WITH_DIAGNOSTICS
+PASS_SAVED_NATIVE_SOLUTIONS ... cases=1
+```
+
+The actual user-uploaded `bdf_startup_pfem_s4.zip` was opened
+independently. The 25 full accepted FE vectors are all finite and
+`z.shape=(25,258)`. The time grid is precisely
+`0,.0005,.001,.0015,.002,.003,.004,.006,...,.04`;
+4 quarter-steps + 2 half-steps + 18 full steps. The
+`report.json` startup record marks
+`restored=True,first_interval_end=.002,restored_at=.004`.
+The physical parameterization, FE topology and original DAE
+initializer are unchanged from the previously qualified s=1 and
+s=2 viscous PFEM runs.
+
+**Recorded accepted-node trapezoidal energy-ledger defect:**
+
+| Time (s) | Standard BDF2 s=1 (mJ) | Refined s=2 (mJ) | Ramped s=4 (mJ) |
+|---|---:|---:|---:|
+| .002 | -0.694852466 | -0.231712131 | -0.064377941 |
+| .004 | -0.925940842 | -0.277783935 | -0.066057818 |
+| .040 | -1.068846655 | -0.328674099 | -0.092999468 |
+
+At T=.04, s=4 improves absolute ledger defect **91.299% vs
+s=1**, **71.705% vs s=2**, a **factor 11.493** vs baseline.
+The maximum relative accepted-state ledger discrepancy improves
+from `4.77238e-8` (s=1) and `1.46752e-8` (s=2)
+to `4.152e-9` (s=4). The extra accepted PETSc steps
+are only 4 relative to baseline (24 vs 20).
+
+The recorded native physical and weak-form diagnostics for s=4:
+```text
+maximum relative mass drift=9.0333289348e-16
+max |u_relative(walls)|=1.73472347598e-18 m/s
+max |P_Y_relative|=6.60496823971e-19 W
+max resistive PFEM power-identity defect=1.11022302463e-16 W
+max post-startup saved-state BDF2 candidate power residual
+  =1.03291735048e-8 W
+max post-startup weak momentum test phi=xi residual
+  =1.13227760501e-11 N m
+integrated viscous dissipation=0.002376937001621 J
+final total energy=22396.519180909796 J
+```
+
+**Important interpretation:** These are comparisons of accepted-state
+*trapezoidal* energy-ledger defects for three **different integration
+histories**. The first accepted-state endpoint chord is not the true
+internal PETSc BDF2 restart-stage derivative. The improved ledger is
+strong evidence of reduced observed time-discretization/energy-quadrature
+defect, but it does not by itself establish global solution convergence
+order, exact discrete port-Hamiltonian energy preservation, or a more
+accurate physical solution without independent temporal refinement.
+The s=4 and s=2 final FE states are different, as expected from the
+different accepted-step histories; this must not be mistaken for
+a direct/PFEM mismatch.
+
+**Next scoped research gate:** Run the existing
+`sandbox/swe_moving_tank_scrimp.py --compare-pfem --wall-audit`
+with `--bdf-startup-substeps 4`, exact same
+original `nu=.001, h=.1, CG2/CG2-DG1, Q9, BDF dt=.002, T=.04`,
+the already-qualified EPS/MUMPS rank-reduced initializer and
+a fresh output root. Validate FE-coefficient parities **at identical
+accepted times with identical refined startup schedule** using
+the existing `--compare-pfem` and
+`swe_moving_tank_tests.py --check-output`; do not
+compare s=1 direct with s=4 PFEM as if histories matched.
+Only if direct/PFEM joint result passes, consider making s=4
+the **tank research** default, retaining opt-in and qualified
+baseline values while work proceeds. Do not change SCRIMP
+master, releases, GitHub Actions or the still-deferred generic
+#43 initializer integration.
