@@ -445,3 +445,43 @@ SLEPc iteration limits, target shifts or eigenvalue filters before
 inspecting the actual convergence reason and spectrum. The larger
 problem may require a qualified spectral strategy for interior
 singular values rather than simply a larger `max_it`.
+
+## 9 December 2026 — CYCLIC EPS setup override confirmed; user-EPS probe staged
+
+The user's native 4x4 PETSc/SLEPc inspection after `setFromOptions()`
+confirmed that CYCLIC honors the intended options **before** setup
+(`EPS.which=7`, target `1e-4`, `ST=sinvert`, shift `1e-4`,
+explicit matrix). After `SVD.setUp()`, `EPS.which=11`
+(user-defined comparison) and target `0`; `ST=sinvert` and shift
+`1e-4` remain unchanged.
+
+This is the documented SLEPc 3.26.1 default CYCLIC behavior:
+`SVDSetUp_Cyclic()` installs `SlepcCompareSmallestPosReal` and resets
+the internal EPS target to zero when its EPS was created internally.
+The C implementation supports `SVDCyclicSetEPS()`; a user-supplied
+EPS disables those automatic selection/target assignments. This
+**does not prove** that the user's previous spectral run used the
+unshifted algorithm: the ST shift remained correctly configured.
+
+A **source-only** diagnostic script now exists at
+`sandbox/probe_issue43_user_eps.py` (research branch only).
+It builds a singular 4x4 PETSc matrix, attaches an explicitly
+configured `SLEPc.EPS` with `TARGET_MAGNITUDE`, nonzero shift,
+explicit CYCLIC matrix, PETSc/MUMPS and the original `1e-12`
+spectral tolerance. It checks post-setup state and reports the
+resulting singular values. It **does not modify** the SCRIMP
+initializer and is not qualified until executed in the user's Docker.
+
+Run initially on MPI=1:
+
+```bash
+cd /work
+python -m py_compile sandbox/probe_issue43_user_eps.py
+timeout --signal=TERM --kill-after=5s 90s \
+  mpiexec -n 1 python -u sandbox/probe_issue43_user_eps.py
+```
+
+Only after native proof of the user-EPS path should a separate
+opt-in generic backend be considered. Do not select a fixed
+shift for all FE problems or infer a certified nullity merely
+from an EPS target. No Actions, release or master change.
