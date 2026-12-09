@@ -203,6 +203,23 @@ def test_spinup_synthetic_evidence() -> None:
         png,gif=render_spinup_evidence(
             synthetic,cfg,folder,no_gifs=False,gif_frames=3,gif_fps=2)
         assert len(png)==4 and len(gif)==1
+        # The ideal curve is almost perfectly covered by the native PFEM
+        # speed in this case. Regression gate: reference must be ABOVE the
+        # real trajectory with visible hollow markers, but never alter data.
+        import matplotlib.pyplot as plt
+        fig,ax=plt.subplots()
+        ideal=spinup_constant_inertia_reference(t,cfg)
+        curves=plot_spinup_tracking_curves(
+            ax,t,synthetic["spinup_command_omega"],ideal,
+            synthetic["omega"],cfg.spinup_target_spin)
+        assert curves["reference"].get_zorder()>curves["actual"].get_zorder()
+        assert curves["reference"].get_color()=="C1"
+        assert curves["actual"].get_color()=="C2"
+        assert curves["reference"].get_linestyle()=="--"
+        assert curves["reference"].get_markevery() is not None
+        assert curves["reference"].get_marker()=="o"
+        np.testing.assert_array_equal(curves["reference"].get_ydata(),ideal)
+        plt.close(fig)
         for item in png+gif:
             file=folder/item
             assert file.is_file() and file.stat().st_size>1000
