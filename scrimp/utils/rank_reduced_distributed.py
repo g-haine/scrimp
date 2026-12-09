@@ -364,10 +364,14 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
         nsv=min(len(a),cap+1)
         vv=[]
         ww=[]
-        sv=_small_singular_vectors(SLEPc,aa,nsv,'scrimp_dae_rank_right_',vv)
-        st=_small_singular_vectors(SLEPc,at,nsv,'scrimp_dae_rank_left_',ww)
-        keep.extend(vv)
-        keep.extend(ww)
+        try:
+            sv=_small_singular_vectors(SLEPc,aa,nsv,'scrimp_dae_rank_right_',vv)
+            st=_small_singular_vectors(SLEPc,at,nsv,'scrimp_dae_rank_left_',ww)
+        finally:
+            # Even a partially converged second SVD must not leak
+            # distributed PETSc vectors from the first SVD.
+            keep.extend(vv)
+            keep.extend(ww)
         kv,_=_check_certificate(sv,norm,cutoff,cap)
         kw,_=_check_certificate(st,norm,cutoff,cap)
         if kv!=kw:
