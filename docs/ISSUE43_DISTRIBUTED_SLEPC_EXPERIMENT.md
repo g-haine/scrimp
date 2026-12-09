@@ -237,3 +237,69 @@ rc=$?
 echo "MPI 1 native exit code: $rc"
 tail -n 120 "$LOG"
 ```
+
+## 9 December 2026 — MPI=1 complex PETSc Gram coefficient failure; real-nullspace fix
+
+The native MPI=1 run on `d2c3506` passed the previous spectral
+and raw-orthonormality stages, but failed in the **left** kernel's
+modified Gram–Schmidt with:
+
+```text
+UnsupportedDistributedRankReduction: Non-real or nonfinite left Gram coefficient
+```
+
+This error shows only that the code's old `_real_scalar()` test
+rejected a PETSc `Vec.dot()` result; the old exception omitted
+the actual complex value. The model uses a real mathematical DAE,
+but the pinned PETSc installation may use complex scalars, and
+SLEPc/CYCLIC can return arbitrary complex phases for zero
+singular vectors. This is a plausible cause, **not an observed
+numerical imaginary coefficient** from the user's log.
+
+**Mathematical correction.** PETSc `VecDot(x,y)` conjugates the
+**second** argument, so the former `previous.dot(current)`
+was also the wrong projection orientation for complex data.
+For **real** original sparse mass/Jacobian coefficients, use
+rank-local `Vec.getArray()` to form real and imaginary parts
+of each SLEPc null direction, and construct exactly the
+spectrally determined number `k` of independent **real**
+basis vectors with two-pass distributed modified Gram–Schmidt.
+Reject non-real physical operators, nonfinite coefficients,
+incomplete or overcomplete real null bases, and near-dependence.
+The original strict operator certificates and full/native
+KKT/IFunction acceptance remain unchanged. No matrices or
+global FE vectors are gathered to a dense single-rank array.
+
+This also fixes the PETSc inner-product orientation in the
+original real-basis Gram–Schmidt helper. Matrix-entry nonfinite
+checks are MPI-collective to avoid one-rank-only failure.
+
+**Offline checks:** 16/16 pass (3 additional regressions
+cover complex SLEPc phases, incomplete/overcomplete real
+subspaces, and PETSc's conjugation convention), source compiles.
+**Native MPI=1 not yet run on the new commit.** If the new
+rank certificate rejects, inspect its exact diagnostics rather
+than adjusting tolerances. The opt-in distributed backend
+remains experimental; original serial reference, baseline
+solver, and physical pilot source remain untouched.
+
+### First rerun (only MPI=1)
+
+Synchronize `research/sloshing-tank` on the host, then in Docker:
+
+```bash
+cd /work
+python -m py_compile scrimp/utils/rank_reduced_distributed.py \
+    tests/test_rank_reduced_distributed.py
+python tests/test_rank_reduced_distributed.py
+LOG=sandbox/outputs/swe_moving_tank/issue43_slepc_native/mpi1_real_basis.log
+mkdir -p "$(dirname "$LOG")"
+mpiexec -n 1 python -u tests/test_rank_reduced_distributed.py --native-smoke \
+    > "$LOG" 2>&1
+rc=$?
+echo "MPI 1 native exit code: $rc"
+tail -n 120 "$LOG"
+```
+
+Do not start MPI 2/4 or the 658-DOF tank until MPI 1 native
+nullity 0/1/2 tests all PASS.

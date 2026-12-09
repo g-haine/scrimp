@@ -26,7 +26,8 @@ for node in TREE.body:
                                                           '_check_certificate','_real_scalar',
                                                           '_small_singular_vectors',
                                                           '_orthonormalize_null_basis',
-                                                          '_certify_null_bases'):
+                                                          '_certify_null_bases',
+                                                          '_realify_null_basis'):
         exec(compile(ast.Module(body=[node],type_ignores=[]),str(SOURCE),'exec'),ENV)
 
 
@@ -247,6 +248,102 @@ class RankRules(unittest.TestCase):
         ENV['_orthonormalize_null_basis'](right, 'right')
         with self.assertRaisesRegex(ValueError, 'uncertified'):
             ENV['_certify_null_bases'](Matrix(), [], right, 1e-12)
+
+    def test_complex_cyclic_phase_realification_recovers_independent_real_kernels(self):
+        """Physical operator is real, while complex SLEPc bases need not be."""
+        class Vec:
+            def __init__(self, vals):
+                self.values = np.array(vals, dtype=np.complex128)
+            def norm(self):
+                return float(np.linalg.norm(self.values))
+            def dot(self, other):
+                # PETSc's VecDot(x,y) conjugates SECOND argument.
+                return np.dot(self.values, np.conjugate(other.values))
+            def copy(self):
+                return Vec(self.values.copy())
+            def getArray(self, readonly=False):
+                return self.values
+            def scale(self, alpha):
+                self.values *= alpha
+            def axpy(self, coeff, other):
+                self.values += coeff * other.values
+            def destroy(self):
+                pass
+        class Matrix:
+            def __init__(self, values):
+                self.values = np.array(values, dtype=float)
+            def createVecLeft(self):
+                return Vec(np.zeros(self.values.shape[0]))
+            def createVecRight(self):
+                return Vec(np.zeros(self.values.shape[1]))
+            def mult(self, x, y):
+                y.values[:] = self.values @ x.values
+            def multTranspose(self, x, y):
+                y.values[:] = self.values.T @ x.values
+        J=Matrix(np.diag([2., 3., 0., 0.]))
+        # Two complex-phase mixed eigenvectors in the true nullspace.
+        e2=np.array([0.,0.,1.,0.]);e3=np.array([0.,0.,0.,1.])
+        z0=Vec(np.exp(1j*.91)*(e2+1j*e3)/np.sqrt(2.))
+        z1=Vec(np.exp(1j*.3)*(e2+.4*e3)/np.sqrt(1.16))
+        self.assertGreater(abs(complex(z0.dot(z1)).imag), .1)
+        keep=[]
+        v,report=ENV['_realify_null_basis']([z0,z1], 'right', keep)
+        self.assertEqual(len(v),2)
+        self.assertEqual(len(report),2)
+        np.testing.assert_allclose(
+            np.stack([x.values.imag for x in v]), np.zeros((2,4)), atol=1e-14)
+        self.assertLess(max(ENV['_certify_null_bases'](J, [], v, 1e-12)),1e-12)
+        gram=np.array([[a.dot(b) for b in v] for a in v])
+        np.testing.assert_allclose(gram,np.eye(2),atol=1e-14)
+
+    def test_realification_refuses_incomplete_or_extra_real_kernel_directions(self):
+        class Vec:
+            def __init__(self, vals):
+                self.values=np.array(vals,dtype=np.complex128)
+            def norm(self):
+                return float(np.linalg.norm(self.values))
+            def dot(self, other):
+                return np.dot(self.values, np.conjugate(other.values))
+            def copy(self):
+                return Vec(self.values.copy())
+            def getArray(self, readonly=False):
+                return self.values
+            def axpy(self,c,o):
+                self.values+=c*o.values
+            def scale(self,c):
+                self.values*=c
+        # k=2 claimed, but two identical complex-phase directions.
+        v=Vec([1j,0.,0.])
+        with self.assertRaisesRegex(ValueError, 'supplies 1 independent'):
+            ENV['_realify_null_basis']([v,v.copy()],'right',[])
+        # k=1 claimed, but real/imag parts genuinely independent.
+        v=Vec([1.,1j,0.])
+        with self.assertRaisesRegex(ValueError, 'more than 1 independent'):
+            ENV['_realify_null_basis']([v],'right',[])
+
+    def test_realification_uses_petsc_hermitian_dot_direction(self):
+        """Vector.dot(previous) is the correct PETSc projection ordering."""
+        class Vec:
+            def __init__(self, vals):
+                self.values=np.array(vals,dtype=np.complex128)
+            def norm(self):
+                return float(np.linalg.norm(self.values))
+            def dot(self,other):
+                return np.dot(self.values,np.conjugate(other.values))
+            def copy(self):
+                return Vec(self.values.copy())
+            def getArray(self,readonly=False):
+                return self.values
+            def axpy(self,c,o):
+                self.values+=c*o.values
+            def scale(self,c):
+                self.values*=c
+        z=Vec([1.+2j,3.-4j]);p=Vec([1.-1j,2.+0j])
+        # PETSc's two dot orders are complex conjugates.
+        self.assertAlmostEqual(z.dot(p),np.conjugate(p.dot(z)))
+        c=z.dot(p)/p.dot(p)
+        z.axpy(-c,p)
+        self.assertAlmostEqual(abs(z.dot(p)),0.,places=12)
 
     def test_index_layout_does_not_assume_contiguity(self):
         d,a=ENV['index_layout'](8,np.array([1,4,6]))

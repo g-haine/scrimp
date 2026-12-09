@@ -132,8 +132,13 @@ def _orthonormalize_null_basis(basis, label):
         vector.scale(1. / initial)
         for _ in range(2):
             for previous in basis[:i]:
-                coefficient = _real_scalar(previous.dot(vector),
-                                           f"{label} Gram coefficient")
+                # PETSc VecDot(x,y) conjugates y, not x. To project
+                # the CURRENT vector onto the already-normalized previous
+                # vector, the correct order is vector.dot(previous).
+                # These are certified *realified* vectors, so coefficients
+                # must have no appreciable imaginary component.
+                coefficient = _real_scalar(vector.dot(previous),
+                                           f"{label} real Gram coefficient")
                 vector.axpy(-coefficient, previous)
         remaining = float(vector.norm())
         if not np.isfinite(remaining) or remaining < 1e-8:
@@ -147,6 +152,109 @@ def _orthonormalize_null_basis(basis, label):
             "independence_ratio": remaining,
         })
     return diagnostics
+
+
+def _require_real_native_operators(mass, jac):
+    """Only real-valued DAEs may use the real-kernel reduced backend.
+
+    PETSc itself can be built with *complex* scalars although the FE
+    coefficients are real. SLEPc's eigenvectors can then carry arbitrary
+    complex phases; that does not make the original physical operator
+    complex. Check the original distributed sparse matrix coefficients,
+    never a gathered dense array, before extracting a real kernel basis.
+    """
+    comm = jac.getComm().tompi4py()
+    err = 0.
+    scale = 0.
+    bad = 0
+    for name, matrix in (("mass", mass), ("Jacobian", jac)):
+        _, _, data = matrix.getValuesCSR()
+        values = np.asarray(data)
+        if values.size:
+            if not np.all(np.isfinite(values)):
+                bad = 1
+                continue
+            scale = max(scale, float(np.max(np.abs(values))))
+            if np.iscomplexobj(values):
+                err = max(err, float(np.max(np.abs(values.imag))))
+    # Fail collectively: rank-specific Python exceptions here can hang MPI.
+    bad = comm.allreduce(bad, op=MPI.MAX)
+    err = comm.allreduce(err, op=MPI.MAX)
+    scale = comm.allreduce(scale, op=MPI.MAX)
+    if bad:
+        raise UnsupportedDistributedRankReduction(
+            "Non-finite original distributed mass/Jacobian CSR entries")
+    if err > 1e-12*max(1., scale):
+        raise UnsupportedDistributedRankReduction(
+            f"Real-only #43 DAE: imaginary original PETSc coefficient "
+            f"{err:.9g} exceeds 1e-12 relative to matrix scale {scale:.9g}")
+    return float(err)
+
+
+def _realify_null_basis(raw_basis, label, keep):
+    """Certified real kernel basis from complex-phase SLEPc CYCLIC vectors.
+
+    For a *real* matrix, the real and imaginary parts of any exact
+    complex null vector are themselves real null vectors. SLEPc/CYCLIC
+    returns complex vectors with arbitrary phases and may mix the zero
+    singular subspace; take the real and imaginary parts in distributed
+    PETSc vectors and perform two-pass real modified Gram--Schmidt.
+    Retain exactly k independent real directions for k zero singular
+    values; reject incomplete or overcomplete bases rather than hiding
+    a failed rank certificate. The caller must then independently
+    verify A*V=0 or A^T*W=0 against the ORIGINAL PETSc operator.
+    """
+    expected = len(raw_basis)
+    basis = []
+    diagnostics = []
+    for i, source in enumerate(raw_basis):
+        raw_norm = float(source.norm())
+        if not np.isfinite(raw_norm) or raw_norm < 1e-12:
+            raise UnsupportedDistributedRankReduction(
+                f"{label} SLEPc direction {i} has invalid norm={raw_norm:.9g}")
+        local = np.asarray(source.getArray(readonly=True)).copy()
+        for part in ("real", "imag"):
+            candidate = source.copy()
+            keep.append(candidate)
+            # Touch *only rank-local* PETSc array storage. No MPI gather.
+            values = candidate.getArray()
+            values[:] = local.real if part == "real" else local.imag
+            magnitude = float(candidate.norm())
+            if not np.isfinite(magnitude):
+                raise UnsupportedDistributedRankReduction(
+                    f"Non-finite {label} {part} part for SLEPc direction {i}")
+            # Ignore a numerically absent component (e.g. a real vector
+            # stored in complex PETSc scalars with 1e-15j roundoff).
+            if magnitude < 1e-8 * raw_norm:
+                continue
+            candidate.scale(1. / magnitude)
+            for _ in range(2):
+                for previous in basis:
+                    coefficient = _real_scalar(candidate.dot(previous),
+                                               f"{label} real Gram coefficient")
+                    candidate.axpy(-coefficient, previous)
+            independence = float(candidate.norm())
+            if not np.isfinite(independence):
+                raise UnsupportedDistributedRankReduction(
+                    f"Non-finite real-basis independence for {label} {i}")
+            if independence < 1e-8:
+                continue
+            if len(basis) >= expected:
+                raise UnsupportedDistributedRankReduction(
+                    f"{label} SLEPc nullspace has more than {expected} "
+                    "independent real directions: rank certificate inconsistent")
+            candidate.scale(1. / independence)
+            basis.append(candidate)
+            diagnostics.append({
+                "source_index": i, "component": part,
+                "component_norm": magnitude,
+                "independence_ratio": independence,
+            })
+    if len(basis) != expected:
+        raise UnsupportedDistributedRankReduction(
+            f"{label} SLEPc nullspace supplies {len(basis)} independent "
+            f"real directions, but the spectral nullity is {expected}")
+    return basis, diagnostics
 
 
 def _certify_null_bases(jaa, w, v, atol):
@@ -389,6 +497,7 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
     if augmented_rhs.getSize()!=n+len(a):
         raise UnsupportedDistributedRankReduction("Wrong original KKT RHS size")
     cap, cutoff=rank_options()
+    imaginary_operator_max=_require_real_native_operators(mass, jac)
     keep=[]
     exported=None
     try:
@@ -425,14 +534,14 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
         if kv!=kw:
             raise UnsupportedDistributedRankReduction(
                 f"Left/right SLEPc nullities differ: {kw} != {kv}")
-        v=[vv[i] for i,value in enumerate(sv) if value<threshold]
-        w=[ww[i] for i,value in enumerate(st) if value<threshold]
-        # SLEPc CYCLIC can return nonorthogonal (but independent) singular
-        # directions for a multiple zero singular value. Repair the bases
-        # with distributed PETSc Gram--Schmidt; reject loss of rank and
-        # certify the true, ORIGINAL left/right kernel residuals afterward.
-        left_orthogonalization=_orthonormalize_null_basis(w, 'left')
-        right_orthogonalization=_orthonormalize_null_basis(v, 'right')
+        raw_v=[vv[i] for i,value in enumerate(sv) if value<threshold]
+        raw_w=[ww[i] for i,value in enumerate(st) if value<threshold]
+        # SLEPc CYCLIC can return COMPLEX nullspace vectors for a real
+        # operator. Their arbitrary phases/mixing must not make the real
+        # physical DAE's KKT complex. Realify left/right bases separately;
+        # this also reorthogonalizes repeated zero singular subspaces.
+        w,left_orthogonalization=_realify_null_basis(raw_w, 'left', keep)
+        v,right_orthogonalization=_realify_null_basis(raw_v, 'right', keep)
         null_defects=_certify_null_bases(aa,w,v,1e-9*max(1.,norm))
         b_alg=_native_b_alg(aa,augmented_rhs,n,len(a))
         keep.append(b_alg)
@@ -455,6 +564,7 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
             'smallest_right_singular_values':list(map(float,sv)),
             'smallest_left_singular_values':list(map(float,st)),
             'nullspace_residuals':null_defects,
+            'imaginary_original_operator_max_abs':imaginary_operator_max,
             'left_nullspace_orthogonalization':left_orthogonalization,
             'right_nullspace_orthogonalization':right_orthogonalization,
             'reduced_residual_l2':kkt_defect,
