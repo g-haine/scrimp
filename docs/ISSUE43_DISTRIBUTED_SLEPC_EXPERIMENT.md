@@ -1516,3 +1516,84 @@ The default EPS `nev=6` is an initial bounded *eigenpair
 request*, not an assumption of six constraints; under the
 observed PFEM nullity 2, the Hermitian augmented operator has
 four zero eigenmodes. #43 OPEN; no Actions, master or release changes.
+
+## 9 Dec 2026 — strict PFEM nullspace polishing staged
+
+The user's native PFEM 1e-14 **effective** EPS tolerance now confirms
+`effective_tol=1e-14`, but original nullspace and final DAE defects
+did **not** improve. Key measurements are unchanged:
+`max||Jaa*V||=1.8847123e-10`,
+`||Jaa*(V*eta)||=1.7443953e-10`,
+`||eta||=1.17011762`,
+`||F_a||=1.74484864e-10 > 1e-11`, while
+`||K_reduced*x-b||=3.83924075e-14` and
+the algebraic **rate** reconstruction defect is `5.41868615e-15`.
+No PFEM accepted BDF state exists yet.
+The natural immediate task is to improve the basis accuracy, not the
+rank cut-off, KKT accuracy threshold or physical viscosity.
+
+**New, unqualified research-only optional path**:
+`SCRIMP_DAE_RANK_NULL_POLISH=1`, available only when
+`SCRIMP_DAE_RANK_SPECTRAL_ENGINE=eps` is selected, refines both
+left/right null bases before **forming** the reduced KKT.
+The default remains unchanged (`NULL_POLISH=0`). The operation
+uses the **same distributed bordered PETSc/MUMPS infrastructure**
+already used for algebraic rate reconstruction:
+
+```text
+B = [ Jaa  W ]
+    [ V.T   0 ]
+B   [v_i;mu_i] = [0;e_i]
+B.T [w_i;nu_i] = [0;e_i].
+```
+
+With a full-rank border, these recover the true right/left null
+subspaces even if the original SLEPc bases are slightly inaccurate;
+`KSP.solveTranspose()` reuses MUMPS's *single* LU factorization
+for the left basis. Note: this is a non-conjugated transpose,
+appropriate for our original *real* algebraic operators in a PETSc
+complex-scalar build. The existing two-pass distributed
+orthonormalization and **original** `Jaa*v` /
+`Jaa.T*w` tests are rerun before the reduced KKT.
+An optional polishing attempt must improve or preserve the original
+defects and meet an initial research target
+`max||Jaa*V||,max||Jaa.T*W|| <= 1e-11`; otherwise it
+fails closed. Original full augmented KKT/IFunction and BDF
+acceptance remains untouched. For regular `Jaa` (nullity zero),
+the polishing operation is a no-op.
+
+The original border assembler, MUMPS solver factory and distributed
+block extraction are now shared by the **existing** rate
+reconstruction and kernel polishing in
+`scrimp/utils/rank_reduced_algebraic_bordered.py`, rather than
+implementing a second border solver. This internal refactor is
+only on `research/sloshing-tank`:
+`74ea69f` (reuse builder and implement left/right polishing),
+`4110e8d` (opt-in before KKT, `ISSUE43_EPS_POLISH` log),
+`d89cb1e` and `530d5fe` (native regression on distinct
+left/right kernels), `b3af6e5` (PFEM-like small
+`3.45237807e-05` positive gap and spurious ~1e-10 null
+defects). **Not yet executed in a native PETSc/SLEPc container.**
+
+Local qualifications should proceed **in order**:
+1. `py_compile` the two modified SCRIMP modules and the extended
+   existing `tests/test_issue43_algebraic_bordered.py`.
+2. Run `tests/test_issue43_algebraic_bordered.py` with MPI=1,
+   then MPI=2 and 4 (all existing rate and new polishing cases).
+3. Re-run the existing integrated synthetic KKT native smoke
+   with `SCRIMP_DAE_RANK_SPECTRAL_ENGINE=eps`,
+   shift `0.1`, and `SCRIMP_DAE_RANK_NULL_POLISH=1`
+   for MPI 1,2,4, stopping on first failure.
+4. Only then run the **PFEM-only** physical case in a fresh
+   output dir with original parameters, shift `2e-6`,
+   effective EPS tol `1e-14`, and null polishing enabled.
+   Inspect `ISSUE43_EPS_POLISH`, `ISSUE43_EPS_REACTION`,
+   original `||F_a||`, `||dot F_a||` and BDF status.
+   Use the existing saved-solution checker only after a PASS.
+
+Do not assert that physical PFEM or the polishing path passes
+until native evidence exists. No extra physical driver,
+checkpoint/archive format, Actions, master or release changes.
+The general automatic spectral-shift policy and broader
+model-independent DAE qualification remain open gates for a
+future default algorithm.
