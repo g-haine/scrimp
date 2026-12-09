@@ -1224,10 +1224,19 @@ def render_spinup_startup_comparison(reference_dir: Path,
         startup=int(settings.get("bdf_startup_substeps",1))
         if startup not in (1,2,4):
             raise ValueError("Unsupported recorded BDF startup type")
-        return cfg,data,startup,sub,settings
+        representation=("resistive_port" if sub.name!="native"
+                         else canonical_viscosity_form(
+                             settings.get("viscosity_form","direct")))
+        return cfg,data,startup,sub,settings,representation,report
 
-    baseline,old,s0,old_sub,settings0=load_case(reference_dir)
-    updated,new,s1,new_sub,settings1=load_case(new_dir)
+    baseline,old,s0,old_sub,settings0,form0,report0=load_case(reference_dir)
+    updated,new,s1,new_sub,settings1,form1,report1=load_case(new_dir)
+    if form0!=form1:
+        raise ValueError("Startup comparison: mismatched viscous representations")
+    sha0=report0.get("source",{}).get("sha256")
+    sha1=report1.get("source",{}).get("sha256")
+    if sha0 is not None and sha1 is not None and sha0!=sha1:
+        raise ValueError("Startup comparison: solver sources differ")
     required_same=("scheme","mesh_size","degree_h","degree_u",
                    "quadrature_order","dt","final_time","points",
                    "physics_preset")
