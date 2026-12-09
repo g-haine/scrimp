@@ -359,7 +359,8 @@ def set_tank_initial_conditions(sys, cfg: Physics, equilibrium: bool) -> None:
 
 
 def set_tank_time_scheme(sys, *, MPI, final_time: float, dt: float,
-                         algebraic_init: bool, integrator: dict) -> None:
+                         algebraic_init: bool, integrator: dict,
+                         bdf_startup_substeps: int = 1) -> None:
     """Apply original PETSc TS and DAE initialization settings verbatim.
 
     In particular, keep the direct/PFEM numerical tolerances identical,
@@ -368,6 +369,10 @@ def set_tank_time_scheme(sys, *, MPI, final_time: float, dt: float,
     # The algebraic initializer must not perturb the prescribed initial
     # *differential* states. SCRIMP v1.3.2 supports qualified nonlinear DAE
     # classes, but THIS new rotating model still needs native qualification.
+    if type(bdf_startup_substeps) is not int or bdf_startup_substeps not in (1, 2, 4):
+        raise ValueError('bdf_startup_substeps must be 1, 2 or 4')
+    if bdf_startup_substeps > 1 and integrator.get('ts_type') != 'bdf':
+        raise ValueError('Refined first interval is only available for BDF2')
     nmpi = MPI.COMM_WORLD.Get_size()
     scheme_opts = dict(
         ts_exact_final_time="matchstep",
@@ -378,11 +383,16 @@ def set_tank_time_scheme(sys, *, MPI, final_time: float, dt: float,
         # integrator; no reliance on run-specific PETSc default values.
         snes_atol=1e-11, snes_rtol=1e-12, snes_stol=1e-14,
         ksp_rtol=1e-12,
-        t_0=0.0, t_f=float(final_time), dt=float(dt), dt_save=float(dt),
+        t_0=0.0, t_f=float(final_time), dt=float(dt),
+        # Save every accepted first-interval substep. Keep canonical
+        # native_states.npz without interpolation or fabricated stages.
+        dt_save=float(dt)/bdf_startup_substeps,
         init_step=True,
         init_step_ts_type="algebraic" if algebraic_init else "pseudo",
     )
     scheme_opts.update(integrator)
+    # SCRIMP consumes this before constructing PETSc's options database.
+    scheme_opts['bdf_startup_substeps'] = bdf_startup_substeps
     if not algebraic_init:
         scheme_opts["init_step_dt"] = dt * dt
     sys.set_time_scheme(**scheme_opts)
@@ -639,7 +649,8 @@ def create_scrimp_system(cfg: Physics, *, mesh_size: float, final_time: float,
                          scheme: str = "cn", algebraic_init: bool = True,
                          degree_h: int = 2, degree_u: int = 1,
                          quadrature_order: int = 5,
-                         viscosity_form: str = "direct"):
+                         viscosity_form: str = "direct",
+                         bdf_startup_substeps: int = 1):
     """Assemble all six pH states, plus two global algebraic speeds.
 
     Notation is deliberately close to the attached PDF:
@@ -679,7 +690,8 @@ def create_scrimp_system(cfg: Physics, *, mesh_size: float, final_time: float,
     set_tank_initial_conditions(sys, cfg, equilibrium)
 
     set_tank_time_scheme(sys, MPI=MPI, final_time=final_time, dt=dt,
-                         algebraic_init=algebraic_init, integrator=integrator)
+                         algebraic_init=algebraic_init, integrator=integrator,
+                         bdf_startup_substeps=bdf_startup_substeps)
     return sys
 
 
@@ -1174,10 +1186,12 @@ def trap_cumulative(times, data):
 
 
 def bdf2_first_derivative(coef, t, i):
-    """Candidate derivative from accepted values, assuming BE start then BDF2.
+    """Saved-state derivative, endpoint chord at n=1 and variable-step BDF2 later.
 
-    PETSc's accepted internal TS stage data are NOT observed here. Therefore
-    these derivatives test a reconstruction, not PETSc's actual stage rates.
+    PETSc TSBDF_Restart initializes with an INTERNAL BE half-stage then
+    BDF2 to the first accepted endpoint. The n=1 backward chord is NOT
+    that PETSc stage derivative. From n>=2, the BDF2 weights follow
+    the actual two preceding ACCEPTED steps, including startup substeps.
     """
     if not 1 <= i < len(coef):
         raise ValueError("BDF derivative only for i>=1")
@@ -1190,9 +1204,18 @@ def bdf2_first_derivative(coef, t, i):
     if i == 1:
         return (q-qprev)/dt
     dtprev=t[i-1]-t[i-2]
-    if not np.isclose(dt,dtprev,rtol=1e-11,atol=1e-13):
-        raise ValueError("This BDF2 candidate assumes uniform dt")
-    return (3*q-4*qprev+np.asarray(coef[i-2]))/(2*dt)
+    if dtprev<=0 or not np.isfinite(dtprev):
+        raise ValueError("Non-positive previous BDF dt")
+    older=np.asarray(coef[i-2])
+    if older.shape!=q.shape:
+        raise ValueError("BDF history coefficient shape changed")
+    if np.isclose(dt,dtprev,rtol=1e-11,atol=1e-13):
+        # Preserve qualified numerical results for uniform BDF2.
+        return (3*q-4*qprev+older)/(2*dt)
+    # Exact Lagrange derivative at t_i for arbitrary positive h_i,h_{i-1}.
+    return (((2*dt+dtprev)/(dt*(dt+dtprev)))*q
+            - ((dt+dtprev)/(dt*dtprev))*qprev
+            + (dt/(dtprev*(dt+dtprev)))*older)
 
 
 def integrated_alpha_qdot(gf, a_fem, q_fem, area, qdot, mesh, nquad=8):
@@ -1499,7 +1522,9 @@ def append_native_weak_momentum_diagnostics(rows, *, index, gf, afem, qfem,
     rows[index]['q_const_BDF_mass_N']=mass_term
     rows[index]['q_const_eh_grad_N']=eh_term
     rows[index]['q_const_reconstructed_residual_N']=const['residual']
-    rows[index]['q_const_derivative_kind']='BE candidate' if index==1 else 'BDF2 candidate'
+    rows[index]['q_const_derivative_kind']=(
+        'endpoint chord (NOT actual PETSc startup)' if index==1
+        else 'variable-step BDF2 candidate')
 
     # Independent *spatial moment* test: phi=xi. All contributions
     # here have units N*m. For the direct brick the viscous weak
@@ -1524,7 +1549,9 @@ def append_native_weak_momentum_diagnostics(rows, *, index, gf, afem, qfem,
         'q_linear_BDF_weak_wall_Nm':linear['wall'],
         'q_linear_BDF_weak_residual_Nm':linear['residual'],
         'q_linear_BDF_weak_scale_Nm':linear['scale'],
-        'q_weak_test_status':'BE startup candidate' if index==1 else 'BDF2 accepted-state candidate',
+        'q_weak_test_status':(
+            'endpoint chord (NOT actual PETSc startup)' if index==1
+            else 'variable-step BDF2 accepted-state candidate'),
     })
 
 
@@ -1631,7 +1658,9 @@ def native_energy_and_walls(system, cfg, times, states, *, degree_h, degree_u, i
             #
             # This is deliberately not called an actual PETSc TS stage
             # residual.  PETSc internal order/step weights are not read;
-            # we assume BE startup then uniform BDF2 for this diagnostic.
+            # n=1 is only an endpoint chord (PETSc has an internal
+            # half-step). n>=2 uses the actual variable-step BDF2
+            # coefficients of the saved accepted states.
             # The physical test is whether the BDF candidate rates are
             # compatible with the native weak port-Hamiltonian balance.
             # ------------------------------------------------------------
@@ -1680,7 +1709,10 @@ def summarise_series(rows):
             'max_abs_BDF_candidate_power_residual_after_startup_W':(
                 float(max(abs(r['P_port_balance_BDF_candidate_residual_W'])
                           for r in bdf_rows[1:])) if len(bdf_rows)>1 else None),
-            'derivative_provenance':'saved native FE coefficients AND time-matched co-states, assumed BE/BDF2 weights; NOT PETSc TS stages',
+            'derivative_provenance':(
+                'native accepted FE states, time-matched efforts; '
+                'first interval ENDPOINT CHORD is not PETSc internal '
+                'BDF2 startup half-stage; n>=2 variable-step BDF2'),
         })
     # Report start and post-startup separately. A very small BDF2
     # residual is evidence about the saved-node weak equation only;
@@ -1689,7 +1721,9 @@ def summarise_series(rows):
     if weak:
         last=weak[1:]
         result['weak_momentum_test_functions']=['phi=1','phi=xi']
-        result['weak_momentum_derivative_provenance']='BE/BDF2 from saved native coefficient histories; not PETSc TS stage'
+        result['weak_momentum_derivative_provenance']=(
+            'first saved endpoint chord (not PETSc startup); '
+            'then variable-step BDF2 from native accepted state history')
         result['max_abs_constant_weak_residual_with_start_N']=float(max(
             abs(r['q_const_reconstructed_residual_N']) for r in weak))
         result['max_abs_linear_weak_residual_with_start_Nm']=float(max(
@@ -1906,7 +1940,8 @@ def run_native_case(*, cfg, args, folder, viscosity_form):
         final_time=args.final_time,dt=args.dt,equilibrium=args.equilibrium,
         output=folder,scheme=args.scheme,algebraic_init=not args.pseudo_init,
         degree_h=args.degree_h,degree_u=args.degree_u,
-        quadrature_order=args.quadrature_order,viscosity_form=viscosity_form)
+        quadrature_order=args.quadrature_order,viscosity_form=viscosity_form,
+        bdf_startup_substeps=args.bdf_startup_substeps)
     sys.solve()
     init=getattr(sys,'initialization_report',None)
     if not args.pseudo_init and (not isinstance(init,dict) or init.get('status')!='PASS'
@@ -1929,6 +1964,7 @@ def run_native_case(*, cfg, args, folder, viscosity_form):
         numerical_config={
             'scheme':args.scheme,'viscosity_form':viscosity_form,
             'mesh_size_m':args.mesh_size,'dt_s':args.dt,
+            'bdf_startup_substeps':args.bdf_startup_substeps,
             'final_time_s':args.final_time,'degree_h':args.degree_h,
             'degree_u':args.degree_u,'quadrature_order_1d':args.quadrature_order,
             'physics_preset':args.physics_preset,'mpi_ranks':'see solver log',
@@ -1946,7 +1982,8 @@ def run_native_case(*, cfg, args, folder, viscosity_form):
             json.dumps(summarise_series(rows),indent=2)+'\n',encoding='utf-8')
     return {'system':sys,'times':times,'states':states,'data':data,'rows':rows,
             'initializer':init or {'status':'PSEUDO_UNQUALIFIED'},
-            'viscosity_form':viscosity_form}
+            'viscosity_form':viscosity_form,
+            'bdf_startup':sys.last_bdf_startup_report}
 
 
 
@@ -1956,7 +1993,7 @@ def scientific_limitations(args):
         'PFEM port and direct viscosity were natively compared on a serial 20-step BDF2 CG2/CG2--DG1 Q9 case; other scenarios need independent qualification.',
         'The accepted-node energy ledger uses time trapezoids, NOT actual PETSc TS internal-stage power.',
         'Hydrostatic wall pressure, normal viscous traction and weak multipliers are deliberately separated; no certified complete wall force/torque yet.',
-        'The BDF2 longitudinal and Hamiltonian power candidates use saved FE coefficients, NOT native PETSc internal TS stage derivatives.',
+        'The first accepted BDF endpoint chord is NOT the actual PETSc startup derivative: TSBDF_Restart has a hidden half-step; n>=2 uses variable-step BDF2 rates from saved FE states.',
         'Weak tests phi=1 and phi=xi sample two exactly representable CG functions; they do NOT reconstruct independent local wall tractions.',
         'The one-dimensional narrow-width fuel model is a research approximation, not physical aircraft/flight validation.',
     ]
@@ -2342,6 +2379,8 @@ def main(argv: list[str]|None=None) -> int:
     ap.add_argument('--degree-u',type=int,default=2)
     ap.add_argument('--quadrature-order',type=int,default=9)
     ap.add_argument('--dt',type=float,default=.002)
+    ap.add_argument('--bdf-startup-substeps',type=int,choices=(1,2,4),default=1,
+                    help='Research opt-in: refine ONLY the first physical BDF dt interval using native PETSc accepted steps; 1 preserves baseline')
     ap.add_argument('--final-time',type=float,default=.04)
     ap.add_argument('--scheme',choices=('bdf','cn','theta_endpoint','theta_midpoint'),default='bdf')
     ap.add_argument('--equilibrium',action='store_true')
@@ -2376,12 +2415,15 @@ def main(argv: list[str]|None=None) -> int:
     try:
         validate_fe_degrees(args.degree_h,args.degree_u)
         validate_quadrature_order(args.quadrature_order)
-        if args.dt<=0 or args.final_time<=0 or args.mesh_size<=0 or args.points<7:
+        if (args.dt<=0 or args.final_time<=0 or args.mesh_size<=0
+                or args.points<7):
             raise ValueError('Require mesh_size, dt and final_time positive, points>=7')
         if args.gif_frames<2 or args.gif_fps<1:
             raise ValueError('GIF frames and fps must be positive')
         if args.compare_pfem and args.pseudo_init:
             raise ValueError('PFEM parity qualification requires native algebraic DAE initialization, not --pseudo-init')
+        if args.bdf_startup_substeps>1 and args.scheme!='bdf':
+            raise ValueError('--bdf-startup-substeps>1 requires --scheme bdf')
         if args.time_study:
             if args.scheme!='bdf' or args.pseudo_init:
                 raise ValueError('--time-study requires native BDF and algebraic initialization')
