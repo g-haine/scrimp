@@ -485,3 +485,54 @@ Only after native proof of the user-EPS path should a separate
 opt-in generic backend be considered. Do not select a fixed
 shift for all FE problems or infer a certified nullity merely
 from an EPS target. No Actions, release or master change.
+
+## 9 December 2026 — user-EPS setup qualified, SVD triplets NOT recovered
+
+The user's native 4x4 singular-matrix probe succeeded in configuring
+CYCLIC with an externally supplied EPS:
+
+```text
+explicit=True, EPS.which=TARGET_MAGNITUDE=7,
+EPS.target=0.1, ST=sinvert, ST.shift=0.1,
+EPS requested=6
+PASS_ISSUE43_USER_EPS_SETUP
+SVD reason=1 iterations=1 converged=0 requested=3
+FAIL_ISSUE43_USER_EPS_SOLVE
+```
+
+The previous probe printed `FAIL` but exited **0**; this was a probe
+status bug, now corrected. SVD `reason=1` is *not* enough:
+`SVD.getConverged()==0` means **no usable SVD triplets**.
+
+SLEPc 3.26.1 `SVDSolve_Cyclic()` calls the EPS eigensolver, obtains
+its eigenvalues, then retains only values with real part **strictly
+positive**. In particular, exact zero eigenvalues of the Hermitian
+cyclic block `H(A)=[0 A; A* 0]` do not become SVD triplets through
+that filter. Consequently the user-supplied EPS setup success is not
+a qualified fix for recovering rank-deficient `Jaa` nullspaces.
+
+Research-only probe change `ec28be9e` reports the **raw EPS reason,
+converged count and all returned eigenvalues**, alongside SVD's
+filtered triplets, to distinguish a converged zero eigenspace from an
+EPS failure. It returns nonzero if the triplets remain unresolved.
+No change to the generic SCRIMP solver or acceptance policy.
+
+**Next small native gate**:
+
+```bash
+cd /work
+python -m py_compile sandbox/probe_issue43_user_eps.py
+timeout --signal=TERM --kill-after=5s 90s \
+  mpiexec -n 1 python -u sandbox/probe_issue43_user_eps.py
+rc=$?
+echo "Probe exit status: $rc"
+```
+
+If EPS converges on zero modes yet CYCLIC drops them, the principled
+next candidate is a generic **direct Hermitian EPS nullspace**
+extractor on the distributed cyclic matrix, retaining the zero
+eigenvectors and separating their algebraic left/right components
+with independent distributed Gram/operator certificates. A bounded
+resolved spectral gap and completeness checks would still be needed;
+no fixed physical nullity or blind use of SVD reason. Keep #43 open
+until native physical and MPI validation.
