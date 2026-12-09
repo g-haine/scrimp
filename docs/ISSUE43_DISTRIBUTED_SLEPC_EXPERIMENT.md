@@ -589,3 +589,55 @@ Only if this native gate passes should a model-independent, MPI
 distributed EPS extractor be developed and compared with the
 already-qualified serial physical oracle. No physical 658-DOF rerun
 or MPI2/4 qualification yet; issue #43 remains open.
+
+## 9 December 2026 — direct EPS MPI 1/2/4 probe staged
+
+The user's native serial `sandbox/probe_issue43_direct_eps_kernel.py`
+run **passed** with `H(A)` as PETSc `seqaij` (8x8). EPS Krylov-Schur
+returned reason=1, eight eigenpairs in one iteration:
+`0, ~0, ~0, ~0, +2, -2, +3, -3`.
+Every eigenpair residual was below 9e-15, and the real left/right
+nullspaces each had dimension 2. Both
+`PASS_ISSUE43_DIRECT_EPS_ZERO_EIGENSPACE` and
+`PASS_ISSUE43_DIRECT_EPS_LEFT_RIGHT_KERNELS` were observed;
+the process exited 0. **This is only a synthetic MPI=1 result.**
+
+The next separate research-only probe,
+`sandbox/probe_issue43_direct_eps_mpi.py`, targets MPI 1/2/4 without
+gathering FE matrices or PETSc eigenvectors. It builds an explicit
+distributed Hermitian `MatNest` converted to AIJ, computes its interior
+zero eigenpairs with native EPS and MUMPS, then distributes their
+left/right halves with `PETSc.Scatter` into the native `Jaa` layouts.
+It reuses the SCRIMP real Gram-rank and original `Jaa`/`Jaa.T` kernel
+certificate helpers rather than implementing a separate reduced KKT.
+Two small synthetic matrices are tested: diagonal rank-2 and genuinely
+nonnormal rank-2 (different left/right kernels). A fixed shift of 0.1
+and expected nullity 2 are **synthetic test data only**, never proposed
+as generic production defaults. All eigenpair/operator checks fail
+closed, and no physical FE arrays are gathered.
+
+**Native distributed execution still pending.** After pulling the
+research branch on the host, from `/work` in Docker:
+
+```bash
+cd /work
+python -m py_compile sandbox/probe_issue43_direct_eps_mpi.py
+for N in 1 2 4; do
+    echo "=== MPI=$N ==="
+    timeout --signal=TERM --kill-after=5s 90s \
+      mpiexec -n "$N" python -u sandbox/probe_issue43_direct_eps_mpi.py \
+      > "sandbox/outputs/swe_moving_tank/issue43_direct_eps_mpi${N}.log" 2>&1
+    RC=$?
+    echo "Exit: $RC"
+    tail -n 50 "sandbox/outputs/swe_moving_tank/issue43_direct_eps_mpi${N}.log"
+    if [ "$RC" -ne 0 ]; then break; fi
+done
+```
+
+If all MPI ranks pass, *then* consider a generic experimental direct
+EPS kernel module and opt-in physical integration. This smoke does not
+prove completeness of arbitrary interior FE eigenspaces; a bound on
+the unresolved nullspace and a resolved first nonzero pair are still
+necessary. Keep the existing SVD backend and serial reference intact.
+Do not start the physical 658-DOF case or merge into master until
+distributed synthetic certification succeeds.
