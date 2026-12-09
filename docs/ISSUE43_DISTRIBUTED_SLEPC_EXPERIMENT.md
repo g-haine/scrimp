@@ -1215,3 +1215,80 @@ separate gate, as do an automatically chosen spectral shift,
 direct-vs-PFEM viscous/nonviscous parities, negative cases and
 potential scaling/performance measurements. Keep #43 OPEN;
 research branch only, `[skip ci]`, no master/release changes.
+
+## 9 December 2026 — physical FE coefficients MPI 1/2/4 reference parity PASS; avoid duplicated trajectory writers
+
+The user's native `sandbox/probe_issue43_physical_mpi.py`
+reference-parity runs **all passed**, after source-only tests 6/6 PASS.
+Every run used the same original accepted MPI=1 native BDF FE
+trajectory as its reference, and all 658 genuine FE coefficients
+at all 5 accepted states were checked (3,290 numbers/run).
+
+| Native control | MPI=1 | MPI=2 | MPI=4 |
+|---|---:|---:|---:|
+| Original DAE + EPS + bordered KKT + BDF | PASS | PASS | PASS |
+| MPI rank-to-rank state replicas | bitwise identical | bitwise identical | bitwise identical |
+| Maximum absolute FE coefficient delta vs MPI1 | 0 | 7.27595761e-12 | 1.26234578e-11 |
+| Maximum scaled delta, denominator max(1,abs(ref)) | 0 | 6.44352627e-12 | 1.26234578e-11 |
+| Native accepted time arrays | 5 | 5 | 5 |
+| FE reference parity gate (diagnostic atol=rtol=1e-9) | PASS | PASS | PASS |
+
+User's uploaded ZIP was inspected independently: it contains all
+three `mpi_parity_report.json` files and the 3 historical
+`native_states_rank0.npz` snapshots. Comparing the archived MPI2/MPI4
+arrays to the MPI1 snapshot directly reproduces the logged maximum
+FE differences. The full independent physical energy/mass/wall
+integrals on MPI2/4 have *not* been recomputed; this is a strict
+FE-coefficient parity result, not a proof of separate wall loads.
+
+### Artifact reuse and avoiding duplicate implementations
+
+The SCRIMP core already owns the accepted state history as
+`DPHS.solution['t']` and `DPHS.solution['z']` in the
+`SCRIMP_TRAJECTORY_BACKEND=memory` mode.
+It **also** has a `SCRIMP_TRAJECTORY_BACKEND=async_binary`
+distributed trajectory system with a separate writer/manifest
+for large runs, but it requires that dedicated writer process.
+`DPHS.save_checkpoint()` is a *single accepted final-state cold
+restart* currently restricted to TSCN, **not** a BDF full
+trajectory exporter; it must not be used or extended ad hoc for
+this BDF test.
+
+The original tank driver already saves a standard
+`native_states.npz` with `time` and complete FE `z`, and has
+existing methods `sample_solution`, `export_report`,
+`native_energy_and_walls`, `write_csv` and
+`sandbox/swe_moving_tank_tests.py --check-output`.
+The physical MPI parity probe had needlessly duplicated the
+`np.savez_compressed` call under a second filename,
+`native_states_rank0.npz`. Research-only refactor
+`dacc5d1` simply extracts the **existing driver’s writer**
+as `save_native_states(path,times,states)`; it keeps
+exactly the same original NPZ keys (`time`, `z`), adds
+shape/finite/monotonic validation and refuses overwrite.
+`aeccfef` switches the MPI probe to call the same writer
+**from rank0 only**, now with the established name
+`native_states.npz`. Regression `a32e291` extends the
+existing source-only parity test with archive-schema, list/ndarray,
+invalid-input, no-overwrite and one-writer guards.
+No core archive subsystem, checkpoint system or new physical
+output pipeline has been added; the source-only archive refactor
+is **not yet natively executed**, but previously qualified
+physics/spectral/DAE procedures are untouched.
+
+The old files already produced as `native_states_rank0.npz`
+remain immutable valid evidence and should **not** be overwritten
+or renamed. Subsequent physical research probes will use the
+standard `native_states.npz` output. More complete native physical
+mass/energy/wall diagnostics should **reuse the existing tank
+driver functions**, with a controlled MPI rank0 writer, not a
+second independent implementation. If large trajectory archives
+become necessary, use the existing core async-binary writer.
+
+Next local gate need not repeat physical MPI solves for an export
+refactor: `python -m py_compile sandbox/swe_moving_tank_scrimp.py sandbox/probe_issue43_physical_mpi.py tests/test_issue43_physical_state_parity.py`
+and `python tests/test_issue43_physical_state_parity.py`.
+Full MPI2/4 physical diagnostic recomputation, PFEM (nu=0 and nu>0),
+a spectral-shift policy and eventually one stable spectral engine
+are still open. Keep issue #43 open; only research branch,
+`[skip ci]`; no master, release, or GitHub Actions changes.
