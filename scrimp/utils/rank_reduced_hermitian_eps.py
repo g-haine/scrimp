@@ -44,6 +44,30 @@ def eps_shift_option(norm, threshold):
     return shift
 
 
+
+def eps_tolerance_option():
+    """Choose EPS iteration tolerance, without modifying original DAE gates.
+
+    Some PETSc/SLEPc builds do not import the PETSC_OPTIONS environment
+    string into the programmatic EPS options database. The experimental
+    SCRIMP prefixed environment option is explicit and reproducible.
+    """
+    raw = os.environ.get("SCRIMP_DAE_RANK_EPS_TOL", "1e-12")
+    try:
+        tol = float(raw)
+    except ValueError as exc:
+        raise ValueError(
+            "SCRIMP_DAE_RANK_EPS_TOL must be a finite positive number "
+            "in [1e-16, 1e-10]"
+        ) from exc
+    if not np.isfinite(tol) or not 1e-16 <= tol <= 1e-10:
+        raise ValueError(
+            "SCRIMP_DAE_RANK_EPS_TOL must be a finite positive number "
+            "in [1e-16, 1e-10]"
+        )
+    return tol
+
+
 def _scatter_block(eigenvector, matrix, column_is, left):
     """Scatter a MatNest column block using actual parallel global indices."""
     from scrimp.utils.rank_reduced_distributed import (
@@ -145,6 +169,7 @@ def direct_eps_nullspaces(slepc, matrix, norm, cutoff, cap, keep):
             "Hermitian EPS requires a square algebraic Jacobian")
     threshold = max(1e-13, cutoff * norm)
     shift = eps_shift_option(norm, threshold)
+    requested_tol = eps_tolerance_option()
 
     transpose = matrix.copy()
     keep.append(transpose)
@@ -172,7 +197,7 @@ def direct_eps_nullspaces(slepc, matrix, norm, cutoff, cap, keep):
         eps.setDimensions(nev=requested)
         eps.setWhichEigenpairs(slepc.EPS.Which.TARGET_MAGNITUDE)
         eps.setTarget(shift)
-        eps.setTolerances(tol=1e-12, max_it=3000)
+        eps.setTolerances(tol=requested_tol, max_it=3000)
         st = eps.getST()
         st.setType(slepc.ST.Type.SINVERT)
         st.setShift(shift)
@@ -194,6 +219,11 @@ def direct_eps_nullspaces(slepc, matrix, norm, cutoff, cap, keep):
         # not merely the default specified in source. This distinguishes
         # an ignored PETSC_OPTIONS override from numerical stagnation.
         effective_tol, effective_max_it = eps.getTolerances()
+        if not np.isclose(effective_tol, requested_tol, rtol=1e-12, atol=0.):
+            raise UnsupportedDistributedRankReduction(
+                "SLEPc EPS tolerance overridden by conflicting PETSc "
+                f"options: SCRIMP requested {requested_tol:.17g}, "
+                f"effective {effective_tol:.17g}")
         eps.solve()
         reason = int(eps.getConvergedReason())
         count = int(eps.getConverged())
