@@ -641,3 +641,62 @@ the unresolved nullspace and a resolved first nonzero pair are still
 necessary. Keep the existing SVD backend and serial reference intact.
 Do not start the physical 658-DOF case or merge into master until
 distributed synthetic certification succeeds.
+
+## 9 December 2026 — direct EPS MPI=2 zero-half diagnosis
+
+Native `sandbox/probe_issue43_direct_eps_mpi.py` results:
+
+- **MPI=1**: diagonal and nonnormal small matrices PASS. Real left/right
+  nullities both 2; original operator null residuals respectively
+  `7.174e-16` and `3.036e-14`.
+- **MPI=2**: the diagonal Hermitian EPS problem **converged** in one
+  iteration, eight eigenpairs; the next step raised
+  `left SLEPc direction 0 invalid norm 1.80702825e-16`
+  inside `_realify_null_basis`. MPI=4 was not run.
+
+This is compatible with legitimate `H(A)` zero eigenvectors lying
+entirely in one half: `(w,0)` with `A.T w=0`, or `(0,v)`
+with `A v=0`. Unlike SVD singular vectors, an EPS zero-eigenvector
+does **not** necessarily supply a nonzero candidate to **both**
+left and right kernels. The original source probe erroneously
+passed near-zero half-vectors to the generic realification routine,
+which correctly rejects near-zero input.
+
+Research-only probe change `9ca1ad2` selects each projected half
+independently **before normalization** using globally collective PETSc
+Vec norms, relative full-vector norm and the already-verified EPS
+eigenpair defect. It verifies
+`||x||^2 = ||x_left||^2 + ||x_right||^2` after distributed
+`PETSc.Scatter`; genuine left/right directions still undergo the
+same real Gram-rank and original `A/A.T` null residual certificates.
+The zero-half selection is **not** a relaxation of the physical
+nullspace or full-KKT acceptance criteria. The smoke logs projected
+norms and skipped halves so rank-dependent behavior is visible.
+
+Companion source-only `tests/test_issue43_direct_eps_half_projection.py`
+(`64c3987`) tests pure left, pure right, mixed projections,
+residual-scale rejection, nonconservative scatter and nonfinite/invalid
+norms. Neither the SCRIMP backend nor the physical tank model is
+modified.
+
+**Native gate pending**, after pulling the research branch on Ubuntu:
+
+```bash
+cd /work
+python tests/test_issue43_direct_eps_half_projection.py
+python -m py_compile sandbox/probe_issue43_direct_eps_mpi.py
+for N in 1 2 4; do
+    LOG="sandbox/outputs/swe_moving_tank/issue43_direct_eps_mpi${N}_zero_halves.log"
+    timeout --signal=TERM --kill-after=5s 90s \
+      mpiexec -n "$N" python -u sandbox/probe_issue43_direct_eps_mpi.py \
+      > "$LOG" 2>&1
+    RC=$?
+    echo "MPI=$N exit=$RC"
+    tail -n 60 "$LOG"
+    if [ "$RC" -ne 0 ]; then break; fi
+done
+```
+
+This still only qualifies bounded **synthetic** MPI operator/kernels,
+not arbitrary numerical-rank completeness or the physical 658-DOF
+DAE. Keep #43 open; no Actions, release or master changes.
