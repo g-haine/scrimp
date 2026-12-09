@@ -114,6 +114,35 @@ def unified_self_test():
     t=np.arange(5.)*.1;q=np.array([ti**2 for ti in t])
     assert np.isclose(bdf2_first_derivative(q,t,2),2*t[2],atol=1e-12)
     assert np.isclose(bdf2_first_derivative(q,t,4),2*t[4],atol=1e-12)
+    # Genuine variable-step BDF2 derivative: native first accepted
+    # startup intervals can have a smaller step than the following ones.
+    refined_t=np.array([0.,.001,.002,.004,.006])
+    parabola=refined_t**2
+    for i in range(2,len(refined_t)):
+        assert np.isclose(bdf2_first_derivative(parabola,refined_t,i),
+                          2*refined_t[i],rtol=0,atol=3e-14)
+    # A first accepted-state endpoint chord does NOT reconstruct PETSc's
+    # actual hidden startup half-stage derivative.
+    assert bdf2_first_derivative(parabola,refined_t,1) == .001
+    for bad in ([0.,.001,.001],[0.,.001,float('nan')]):
+        try:
+            bdf2_first_derivative([1.,2.,3.],np.asarray(bad),2)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('Reject nonpositive/nonfinite BDF history dt')
+    # Research option is consumed before PETSc.Options(): no extra
+    # option warning; only an explicit first interval uses smaller dt.
+    dphs_source=(Path(__file__).resolve().parents[1] /
+                 'scrimp/dphs.py').read_text(encoding='utf-8')
+    assert "kwargs.pop(\"bdf_startup_substeps\", None)" in dphs_source
+    assert "TS.setPostStep(restore_bdf_dt_after_first_interval)" in dphs_source
+    assert "ts.setTimeStep(dt_base)" in dphs_source
+    assert "TS.setTimeStep(refined_dt)" in dphs_source
+    assert "bdf_startup_substeps=args.bdf_startup_substeps" in (
+        Path(__file__).with_name('swe_moving_tank_scrimp.py')
+        ).read_text(encoding='utf-8')
+    print('[OK] Refined BDF2 first-interval wiring and variable-step exact quadratic derivative')
     print('[OK] Nonnegative dissipative constitutive law and signed exchange')
     print('[OK] Actual-aircraft proposed parameter validation; 640-kg nominal fill')
     # Native FE product quadrature is independently tested on polynomial
