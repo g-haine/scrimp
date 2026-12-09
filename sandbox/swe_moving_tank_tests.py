@@ -139,6 +139,18 @@ def unified_self_test():
     assert "TS.setPostStep(restore_bdf_dt_after_first_interval)" in dphs_source
     assert "ts.setTimeStep(dt_base)" in dphs_source
     assert "TS.setTimeStep(refined_dt)" in dphs_source
+    # Four quarter-steps must NOT jump directly to a full dt:
+    # use a subsequent two-half-step ramp and retain every accepted
+    # endpoint. Adjacent step ratios never exceed 2.
+    assert "if startup_substeps == 4 and nsteps == 4:" in dphs_source
+    assert "ts.setTimeStep(dt_base / 2)" in dphs_source
+    assert "if nsteps == (6 if startup_substeps == 4 else 2):" in dphs_source
+    quarter=.002/4
+    startup_steps=np.array([quarter]*4 + [2*quarter]*2 +
+                           [4*quarter]*18)
+    assert np.isclose(sum(startup_steps),.04,rtol=0,atol=2e-15)
+    assert max(startup_steps[1:]/startup_steps[:-1])<=2.
+    assert len(startup_steps)+1 == 25
     assert "bdf_startup_substeps=args.bdf_startup_substeps" in (
         Path(__file__).with_name('swe_moving_tank_scrimp.py')
         ).read_text(encoding='utf-8')
