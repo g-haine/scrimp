@@ -1435,3 +1435,84 @@ generic kernel polishing / reaction correction. If not, diagnose
 remaining original algebraic projection and nonlinear IFunction.
 No new physics model or numerical relaxation is indicated.
 #43 OPEN; research branch only; no master/release/CI changes.
+
+## 2026-12-09 — measured PFEM reaction leakage and explicit eigensolver tolerance
+
+The user's native standalone PFEM diagnostic at `nu=0.001`,
+`CG2/CG2-DG1 h=0.1 Q9`, `MPI=1`, explicit Hermitian-EPS
+shift `2e-6` now **identifies the direct cause of the failed
+original algebraic state accuracy**. The unchanged historical
+rank cutoff and original KKT/IFunction gates reject this correctly:
+
+```text
+ISSUE43_EPS_SPECTRAL nullity=2 Jaa_size=172
+    gap=3.45237807e-05
+    null_max_defect=1.8847123e-10
+    attempts=[{requested:6, converged:7, reason:1, iterations:6,
+               effective_tol:1e-12, effective_max_it:3000}]
+ISSUE43_EPS_REDUCED_KKT size=88 residual=3.83924075e-14
+ISSUE43_EPS_REACTION eta_l2=1.17011762
+    correction_l2=1.17011762
+    original_Jaa_correction_l2=1.7443953e-10
+    algebraic_rate_residual_l2=5.41868615e-15
+SPARSE DAE augmented KKT residual: 1.744771682354e-10
+InconsistentDAEInitialData:
+    ||F||=1.74486907e-10,
+    ||F_a||=1.74484864e-10,
+    ||dot F_a||=4.32263275e-11
+```
+
+Measured `||Jaa*V*eta||=1.7443953e-10` is **99.97%**
+of the magnitude of the final `||F_a||=1.74484864e-10`.
+This numerically isolates the dominant culprit: adding
+`V*eta` to the algebraic state in the original differentiated
+KKT gives an *approximately* zero right-kernel reaction whose
+original Jaa residual is insufficient for SCRIMP's strict
+`1e-11` algebraic initial state target. This is separate from
+the algebraic **rate** reconstruction, whose original defect is
+`5.42e-15`, and the reduced KKT solve, whose residual is
+`3.84e-14`. The magnitudes alone do not prove exact vector
+identity or exclude smaller nonlinear remainders.
+
+Crucially, `eps.getTolerances()` reveals that
+`PETSC_OPTIONS="-scrimp_dae_rank_hermitian_eps_tol 1e-14"`
+**was not applied** to the in-process SLEPc EPS; effective
+tolerance stayed at the source's `1e-12`. Repeating the same
+source configuration could not test whether a smaller iterative
+EPS tolerance gives improved original Jaa null vectors.
+
+Research-only `dc458c9` adds a bounded, explicit
+`SCRIMP_DAE_RANK_EPS_TOL` (range `[1e-16,1e-10]`,
+default unchanged `1e-12`). The EPS instance uses this directly,
+calls `setFromOptions()`, and verifies that the **effective
+tol** equals the explicitly requested value after all overrides;
+conflicting PETSc options fail closed. No spectral shift, cap,
+KKT/DAE error tolerance, physical equation or FE model is changed.
+Research-only `2d9abd5` extends the **existing source-only EPS
+tests** with override/default/invalid-value validation. New
+code has not run natively yet.
+
+Next focused local run (without duplicating direct):
+first `python -m py_compile scrimp/utils/rank_reduced_hermitian_eps.py
+tests/test_issue43_hermitian_eps_engine.py`, then
+`python tests/test_issue43_hermitian_eps_engine.py`.
+Execute **only** the existing physical `--viscosity-form pfem`
+driver with the same model, same shift `2e-6`,
+`SCRIMP_DAE_RANK_EPS_TOL=1e-14`, and standard
+`SCRIMP_DAE_RANK_ALGEBRAIC_RATE_SOLVER=bordered_mumps`
+in a fresh output directory; do not rely on `PETSC_OPTIONS`.
+Look for `attempts=[...,effective_tol:1e-14]`,
+`ISSUE43_EPS_REACTION` and unchanged original IFunction
+certificates. **If nullspace residual still stagnates**, the
+proper next *generic* numerical step is to polish the right and
+left null vectors *before forming the reduced KKT* using the
+already-existing distributed PETSc/MUMPS bordered infrastructure
+and re-certify the actual original null residual and complete
+original KKT/IFunction. Do not patch the algebraic state after
+the solve without updating the full KKT, and do not relax
+`accuracy_target=1e-11` just to make PFEM pass.
+
+The default EPS `nev=6` is an initial bounded *eigenpair
+request*, not an assumption of six constraints; under the
+observed PFEM nullity 2, the Hermitian augmented operator has
+four zero eigenmodes. #43 OPEN; no Actions, master or release changes.
