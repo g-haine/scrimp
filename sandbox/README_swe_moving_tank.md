@@ -1131,3 +1131,94 @@ Do not modify the physical model or hide the residual
 in plot smoothing; do not call the finite-time
 accepted-node ledger an exact stage conservation law.
 `master`, release, and GitHub Actions remain untouched.
+
+## 9 Dec 2026 — h=0.05 spin-up EPS positive-cluster retargeting (native retry pending)
+
+A first native `T=8 s` spatial refinement of the successful
+`h=0.1 m` parabola test to `h=0.05 m` was attempted on
+`research/sloshing-tank` using exactly the same:
+CG2/CG2 with DG1 resistive viscosity, quadrature 9,
+`nu=0.02`, `dt=0.002`, four-substep BDF startup,
+flat-rest initial state, `omega_target=0.8 rad/s`,
+ramp time 0.5 s, feedback time 1 s, native MPI1,
+EPS auto shift, and **default rank relative cutoff**.
+Recorded failed output:
+`spinup_parabola_h005_20261209_220911`. The refined
+model had 498 DOFs. It **failed before the first
+temporal step**, in the experimental direct Hermitian
+EPS initializer, `UNIFIED STATUS: INCOMPLETE_OR_FAILED`.
+No physical/parabolic result should be inferred.
+
+The initial auto shift `~1.6017e-6` landed IN
+a dense cluster of nonzero Ritz eigenvalues. All
+18 requested Ritz values were from
+`9.42688359424407e-7` through
+`1.9640987745796043e-6`, with numerical rank
+threshold `1.0010650124936385e-7`; thus
+**none of these eigenpairs sampled the numerical
+zero eigenspace** (whose dimension on the new mesh
+remains unqualified). The lowest sampled value is
+inside the old conservative 10*threshold rank
+ambiguity margin, so the former auto code stopped
+with `Direct Hermitian EPS rank ambiguous near cutoff`
+without retrying any smaller target.
+
+This event is NOT enough evidence to conclude that
+the true algebraic rank is ambiguous: an interior
+positive shift can only report a *nonzero spectral
+window* and miss all zeros. A generic **opt-in auto
+shift-only** correction was therefore committed to
+`scrimp/utils/rank_reduced_hermitian_eps.py`.
+It distinguishes this specific incomplete sampling
+when `num_zero=0` from genuine ambiguity with
+zero-mode Ritz values in the same window. Auto mode
+first exhausts the existing bounded `nev`
+sequence, then records
+`positive_target_missed_zero_eigenspace` and
+retargets using the smallest observed nonzero
+magnitude. With the actual observed spectrum, the
+next candidate is `9.42688359424407e-7 / 4
+= 2.3567208985610175e-7`, still greater
+than the existing auto `2*rank_threshold` floor.
+If subsequent EPS resolves a zero eigenspace,
+**the original ambiguity margin, rank certificates,
+left/right PETSc bases, MUMPS-bordered KKT, original
+DAE accuracy and wall/physics checks all still apply**.
+No rank cutoff, nullity cap, physical variable,
+model equation or global DAE default is changed.
+Manual `SCRIMP_DAE_RANK_EPS_SHIFT=<float>`
+retains its previous fail-closed behavior.
+
+Source-only regression tests were added in the
+existing `tests/test_rank_reduced_hermitian_eps_auto.py`
+using all 18 observed Ritz values, an ambiguous
+mix of actual zero Ritz + gray band (must FAIL),
+retry provenance, bounded failure, and manual
+behavior. Execute locally:
+```bash
+python -m py_compile scrimp/utils/rank_reduced_hermitian_eps.py \
+    tests/test_rank_reduced_hermitian_eps_auto.py
+python tests/test_rank_reduced_hermitian_eps_auto.py
+python tests/test_rank_reduced_distributed.py
+```
+Only after these tests PASS, rerun the SAME
+`h=0.05, T=0.08 s` short spin-up in a **fresh output
+directory** with `SCRIMP_DAE_RANK_EPS_SHIFT=auto`
+and cutoff still unset. Require that EPS actually
+reports a certified selected shift (may take more
+than two trials), original reduced KKT/DAE
+accuracy and independent
+`swe_moving_tank_tests.py --check-output` PASS.
+If the new spectrum remains ambiguous near the
+unchanged threshold, the correct behavior is
+FAIL CLOSED, not forced success.
+
+Only after native short-smoke success, repeat
+the 8-s mesh refinement with `h=.05`,
+compare full FE states, independent mass/energy/
+wall audits and sampled spatial residual patterns
+to h=.1 and then run temporal refinement. No
+new output from the physical refined-mesh solve
+has yet been qualified. There is NO need to
+recompute or mutate previous h=.1 archives.
+No master, release, or GitHub Actions changes.
