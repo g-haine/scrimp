@@ -178,7 +178,7 @@ def test_spinup_synthetic_evidence() -> None:
         folder=Path(work)
         png,gif=render_spinup_evidence(
             synthetic,cfg,folder,no_gifs=False,gif_frames=3,gif_fps=2)
-        assert len(png)==2 and len(gif)==1
+        assert len(png)==3 and len(gif)==1
         for item in png+gif:
             file=folder/item
             assert file.is_file() and file.stat().st_size>1000
