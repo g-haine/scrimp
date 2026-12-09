@@ -661,16 +661,30 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
                 raise UnsupportedDistributedRankReduction(
                     "SCRIMP_DAE_RANK_NULL_POLISH must be 0 or 1")
             if null_polish == "1":
-                from scrimp.utils.rank_reduced_algebraic_bordered import (
-                    polish_bordered_null_bases,
-                )
-                w,v,polish_report=polish_bordered_null_bases(
-                    aa,w,v,keep)
-                null_defects=_certify_null_bases(aa,w,v,1e-11)
+                # Preserve already very accurate EPS kernels; polishing
+                # is a targeted accuracy repair, not an obligatory extra
+                # factorization (nor a change to previously qualified runs).
+                pre=max(null_defects,default=0.)
+                if pre <= 1e-12:
+                    polish_report={
+                        "enabled":True, "skipped":"already_precise",
+                        "pre_null_max_defect":pre,
+                        "post_null_max_defect":pre,
+                        "bordered_max_defect":0.,
+                    }
+                else:
+                    from scrimp.utils.rank_reduced_algebraic_bordered import (
+                        polish_bordered_null_bases,
+                    )
+                    w,v,polish_report=polish_bordered_null_bases(
+                        aa,w,v,keep)
+                    polish_report["enabled"]=True
+                    null_defects=_certify_null_bases(aa,w,v,1e-11)
                 if jac.getComm().getRank() == 0:
                     print(
                         "ISSUE43_EPS_POLISH "
                         f"nullity={len(v)} "
+                        f"mode={polish_report.get('skipped','bordered_mumps')} "
                         f"pre_null_max_defect="
                         f"{polish_report['pre_null_max_defect']:.9g} "
                         f"post_null_max_defect="
