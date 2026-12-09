@@ -1914,3 +1914,93 @@ to compare full PFEM 258-DOF trajectories at MPI=2 and 4.
 
 Keep #43 OPEN; `research/sloshing-tank` only; no Actions,
 master/release, or unrelated code changed.
+
+## 9 Dec 2026 — physical viscous PFEM full accepted FE parity MPI1/2/4 PASS
+
+The user natively reran the EXISTING rank-safe
+`sandbox/probe_issue43_physical_mpi.py` with
+`--viscosity-form pfem --nu 0.001 --mesh-size 0.1
+--dt 0.002 --final-time 0.04`, directly comparing every
+accepted full 258-DOF FE vector with the independently
+qualified serial
+`issue43_viscous_pfem_direct_final_parity/pfem/native_states.npz`.
+All three MPI1/2/4 cases exited **0** and printed
+`PASS_ISSUE43_PHYSICAL_MPI_SOLVER`,
+`PASS_ISSUE43_PHYSICAL_MPI_FE_STATE_CONSISTENCY`,
+and `PASS_ISSUE43_PHYSICAL_MPI_FE_REFERENCE_PARITY`.
+The corresponding source-only tests passed **15/15**.
+
+Original DAE/KKT and base-polishing qualification:
+
+| Numeric diagnostic | MPI 1 | MPI 2 | MPI 4 |
+|---|---:|---:|---:|
+| Original full FE DOFs | 258 | 258 | 258 |
+| Jaa order | 172 | 172 | 172 |
+| Jaa nullity | 2 | 2 | 2 |
+| Reduced KKT order | 88 | 88 | 88 |
+| Original max null defect before polishing | 1.8847123e-10 | 1.4167105e-10 | 1.14718113e-10 |
+| Original max null defect after polishing | 7.48294351e-18 | 1.83475546e-17 | 7.41175524e-18 |
+| Bordered polish solve residual | 3.33280134e-16 | 4.48712701e-15 | 4.14983471e-16 |
+| Reduced KKT residual | 5.20732129e-14 | 4.60419898e-14 | 5.00607303e-14 |
+| Original complete initial DAE residual | 2.62129162e-13 | 2.81332013e-13 | 2.68647775e-13 |
+| Original initial algebraic residual | 2.56904819e-13 | 2.77539489e-13 | 2.63751349e-13 |
+| Original differentiated constraint residual | 1.1505817e-13 | 1.39934471e-14 | 1.94275417e-14 |
+| BDF accepted steps | 20 | 20 | 20 |
+| Rejected steps / nonlinear failures | 0 / 0 | 0 / 0 | 0 / 0 |
+| Full FE coefficients in each trajectory | 21 x 258 | 21 x 258 | 21 x 258 |
+| Max absolute DOF deviation vs serial | 0 | 2.90505397515517e-11 | 3.00724167789923e-11 |
+| Full FE rank-to-rank replicas bitwise equal | yes | yes | yes |
+
+The user supplied `issue43_pfem_polished_parity_mpi.zip`
+with all three per-run `native_states.npz` and
+`mpi_parity_report.json`, along with individual native
+logs. This archive was independently opened and checked.
+Each NPZ contains `time.shape=(21,)`, `z.shape=(21,258)`;
+all accepted time arrays are exactly equal, and independently
+recomputed complete per-DOF maximum differences match the
+logged 2.9050539751551696e-11 / 3.0072416778992306e-11.
+All JSON report statuses are
+`PASS_SOLVER_AND_MPI_FE_REFERENCE_PARITY`, all rank-spread
+values equal zero, no empty `rank_00X/mesh` folder occurs.
+The original serial-reference parity criterion
+`atol=rtol=1e-9` passes with considerable margin.
+
+**Scope**: This certifies the real *viscous PFEM* original
+DAE initial full/algebraic/tangency gates, EPS kernel extraction,
+generic MUMPS left/right polishing, reduced/original KKT,
+full accepted BDF FE coefficients, and MPI1/2/4 coefficient
+parity for this particular mesh/physics/time configuration.
+It also confirms the research-only output-folder cleanup
+in actual MPI runs. The physically independent MPI2/4
+mass/energy/viscous-port-power/wall diagnostic integrals were
+**not** recomputed in these rank-safe solves; the original
+viscous direct/PFEM energy/power/wall and GetFEM variable
+coefficient parity were previously qualified jointly at MPI1.
+Do not infer general model independence, arbitrary mesh/order
+robustness or wall-force reconstruction from one physical case.
+
+### Integration decision after real PFEM MPI PASS
+
+The rank-reduced EPS / MUMPS bordered approach is now a
+credible **generic opt-in integration candidate**. No more
+moving-tank-specific numerical patches should be added merely
+to prove the solver path. Next focus is:
+(1) complete the model-independent EPS spectral target
+selection (currently requires explicit
+`SCRIMP_DAE_RANK_EPS_SHIFT`; fixed `1e-4` was demonstrably
+unsuitable for PFEM's dense near-zero positive spectrum);
+(2) run the pre-existing SCRIMP DAE suite on MPI1/2/4,
+including regular, singular, linear/nonlinear and
+other model families, under strict unchanged original
+IFunction/KKT/rank gates;
+(3) extract only generic SCRIMP core algorithms and tests
+from `research/sloshing-tank` to an isolated branch from
+`master`, without tank simulations/media and without
+releasing unqualified default behavior;
+(4) once qualified and documented, remove redundant
+experimental SVD/LSQR routes in favor of a
+single production-quality, fail-closed spectral route.
+Those source integrations were NOT performed here.
+Keep issue #43 OPEN, research commits `[skip ci]`, and
+avoid GitHub Actions until a fully local-tested release
+candidate exists.
