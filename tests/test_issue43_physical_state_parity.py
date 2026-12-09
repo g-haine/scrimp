@@ -128,5 +128,67 @@ class NativeStateArchiveReuse(unittest.TestCase):
         self.assertNotIn("np.savez_compressed(", text)
         self.assertIn("save_native_states(folder/'native_states.npz'", driver_text)
 
+class RankLocalMeshOutputRules(unittest.TestCase):
+    def test_in_memory_interval_does_not_create_empty_mesh_folder(self):
+        # Both SCRIMP's output helper and the Interval mesher are lazy.
+        # Regression guard: rank_00X/mesh must not be pre-created solely
+        # because this (in-memory) physical pilot chooses an output root.
+        domain_fn = next(
+            node for node in driver_tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "set_tank_domain"
+        )
+        output_calls = [
+            node for node in ast.walk(domain_fn)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get_output_path"
+        ]
+        self.assertEqual(len(output_calls), 1)
+        call = output_calls[0]
+        self.assertEqual(call.args[0].value, "mesh")
+        self.assertEqual({
+            kw.arg: kw.value.value for kw in call.keywords
+        }, {"create": False})
+        mesh_source = (DRIVER.parents[1] / "scrimp/utils/mesh.py"
+                       ).read_text(encoding="utf-8")
+        mesh_tree = ast.parse(mesh_source)
+        interval = next(
+            node for node in mesh_tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "Interval"
+        )
+        # Interval uses gf.Mesh(cartesian), unlike Gmsh geometries.
+        self.assertFalse(any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_mesh_file"
+            for node in ast.walk(interval)
+        ))
+        self.assertIn('mesh_output_dir=sys.get_output_path("mesh", create=False)',
+                      ast.get_source_segment(driver_text, domain_fn))
+    
+    def test_existing_typed_output_helper_creates_only_on_demand(self):
+        output_source = (DRIVER.parents[1] / "scrimp/utils/example_output.py"
+                         ).read_text(encoding="utf-8")
+        output_tree = ast.parse(output_source)
+        name = next(
+            node for node in output_tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "output_folder"
+        )
+        local_env = {"Path": Path, "KINDS": frozenset(
+            ("png","svg","gif","mesh","log","npz","csv","json"))}
+        exec(compile(ast.Module(body=[name], type_ignores=[]),
+                     "example_output.py","exec"), local_env)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "rank_002"
+            mesh = local_env["output_folder"](root, "mesh", create=False)
+            self.assertFalse(root.exists())
+            self.assertFalse(mesh.exists())
+            created = local_env["output_folder"](root, "mesh", create=True)
+            self.assertEqual(created, mesh)
+            self.assertTrue(mesh.is_dir())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
