@@ -153,10 +153,8 @@ class BorderedKernelPolishing(unittest.TestCase):
             self.assertGreater(report["pre_null_max_defect"],1e-8)
             self.assertLess(report["post_null_max_defect"],1e-11)
             self.assertLess(report["bordered_max_defect"],1e-11)
-            right_null=[e2,e3]
-            left_null=[true_left,e3]
-            for basis,expected,left in ((refined_v,right_null,False),
-                                        (refined_w,left_null,True)):
+            for basis,left in ((refined_v,False),
+                               (refined_w,True)):
                 self.assertEqual(len(basis),2)
                 for vector in basis:
                     # Canonical directions are tested via original
