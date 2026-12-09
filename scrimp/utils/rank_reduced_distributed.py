@@ -192,69 +192,103 @@ def _require_real_native_operators(mass, jac):
 
 
 def _realify_null_basis(raw_basis, label, keep):
-    """Certified real kernel basis from complex-phase SLEPc CYCLIC vectors.
+    """Extract an orthonormal *real* kernel basis from CYCLIC SLEPc data.
 
-    For a *real* matrix, the real and imaginary parts of any exact
-    complex null vector are themselves real null vectors. SLEPc/CYCLIC
-    returns complex vectors with arbitrary phases and may mix the zero
-    singular subspace; take the real and imaginary parts in distributed
-    PETSc vectors and perform two-pass real modified Gram--Schmidt.
-    Retain exactly k independent real directions for k zero singular
-    values; reject incomplete or overcomplete bases rather than hiding
-    a failed rank certificate. The caller must then independently
-    verify A*V=0 or A^T*W=0 against the ORIGINAL PETSc operator.
+    For a rank-deficient square A, the cyclic operator [0 A; A^* 0]
+    has twice the nullity of A. Consequently, the number of near-zero
+    cyclic triplets can exceed the number of linearly independent real
+    left/right kernel vectors. Counting near-zero triplets as the rank
+    defect is wrong. Instead, form the (small) distributed Gram matrix
+    of the real/imaginary parts of the null candidates, and diagonalize
+    ONLY this replicated at-most-2*(nullity_cap+1) Gram matrix.
+
+    All finite-element vectors remain distributed PETSc Vecs. The
+    eigenvectors of Gram give orthogonal combinations of the actual
+    candidates, not an arbitrary number of SLEPc zero triplets. The
+    caller still has to certify A*V=0 and A^T*W=0 against original A,
+    and subsequently the ORIGINAL augmented KKT/IFunction residual.
     """
-    expected = len(raw_basis)
-    basis = []
-    diagnostics = []
-    for i, source in enumerate(raw_basis):
+    if not raw_basis:
+        return [], {"candidate_count": 0, "real_nullity": 0,
+                    "gram_eigenvalues": []}
+    candidates = []
+    ignored = 0
+    for source_index, source in enumerate(raw_basis):
         raw_norm = float(source.norm())
         if not np.isfinite(raw_norm) or raw_norm < 1e-12:
             raise UnsupportedDistributedRankReduction(
-                f"{label} SLEPc direction {i} has invalid norm={raw_norm:.9g}")
-        local = np.asarray(source.getArray(readonly=True)).copy()
-        for part in ("real", "imag"):
+                f"{label} SLEPc direction {source_index} invalid norm {raw_norm:.9g}")
+        # This is rank-local PETSc storage; no global FE data is gathered.
+        local = np.array(source.getArray(readonly=True), copy=True)
+        for part in (local.real, local.imag):
             candidate = source.copy()
             keep.append(candidate)
-            # Touch *only rank-local* PETSc array storage. No MPI gather.
-            values = candidate.getArray()
-            values[:] = local.real if part == "real" else local.imag
+            view = candidate.getArray()
+            view[:] = part
+            # Never keep a borrowed PETSc array view during Vec operations.
+            del view
             magnitude = float(candidate.norm())
             if not np.isfinite(magnitude):
                 raise UnsupportedDistributedRankReduction(
-                    f"Non-finite {label} {part} part for SLEPc direction {i}")
-            # Ignore a numerically absent component (e.g. a real vector
-            # stored in complex PETSc scalars with 1e-15j roundoff).
+                    f"{label}: nonfinite real/imag SLEPc component")
             if magnitude < 1e-8 * raw_norm:
+                ignored += 1
                 continue
             candidate.scale(1. / magnitude)
-            for _ in range(2):
-                for previous in basis:
-                    coefficient = _real_scalar(candidate.dot(previous),
-                                               f"{label} real Gram coefficient")
-                    candidate.axpy(-coefficient, previous)
-            independence = float(candidate.norm())
-            if not np.isfinite(independence):
-                raise UnsupportedDistributedRankReduction(
-                    f"Non-finite real-basis independence for {label} {i}")
-            if independence < 1e-8:
-                continue
-            if len(basis) >= expected:
-                raise UnsupportedDistributedRankReduction(
-                    f"{label} SLEPc nullspace has more than {expected} "
-                    "independent real directions: rank certificate inconsistent")
-            candidate.scale(1. / independence)
-            basis.append(candidate)
-            diagnostics.append({
-                "source_index": i, "component": part,
-                "component_norm": magnitude,
-                "independence_ratio": independence,
-            })
-    if len(basis) != expected:
+            candidates.append(candidate)
+    if not candidates:
         raise UnsupportedDistributedRankReduction(
-            f"{label} SLEPc nullspace supplies {len(basis)} independent "
-            f"real directions, but the spectral nullity is {expected}")
-    return basis, diagnostics
+            f"{label}: no nonzero real kernel candidates from SLEPc")
+
+    count = len(candidates)
+    gram = np.empty((count, count), dtype=np.float64)
+    for i, current in enumerate(candidates):
+        for j in range(i + 1):
+            # PETSc VecDot conjugates the SECOND argument. Both vectors
+            # contain *real* coefficients; the imaginary Gram part must
+            # therefore be negligible even in complex PETSc builds.
+            coefficient = _real_scalar(current.dot(candidates[j]),
+                                       f"{label} real candidate Gram")
+            gram[i, j] = coefficient
+            gram[j, i] = coefficient
+    eigenvalues, transform = np.linalg.eigh(gram)
+    top = max(0., float(eigenvalues[-1]))
+    # This is a rank test of a bounded Gram matrix of vector *candidates*,
+    # not a relaxation of the separate SLEPc physical rank cutoff.
+    gram_tol = max(1e-12, 1e-10 * top)
+    if np.min(eigenvalues) < -1e-9 * max(1., top):
+        raise UnsupportedDistributedRankReduction(
+            f"{label}: candidate Gram not positive semidefinite")
+    if np.any((eigenvalues >= gram_tol / 10) &
+              (eigenvalues <= gram_tol * 10)):
+        raise UnsupportedDistributedRankReduction(
+            f"{label}: ambiguous candidate Gram rank: "
+            f"eigenvalues={eigenvalues.tolist()}")
+    indices = [i for i in range(count - 1, -1, -1)
+               if eigenvalues[i] > gram_tol]
+    if not indices or len(indices) > len(raw_basis):
+        raise UnsupportedDistributedRankReduction(
+            f"{label}: real kernel dimension {len(indices)} incompatible "
+            f"with {len(raw_basis)} zero cyclic triplets")
+    result = []
+    for index in indices:
+        vector = candidates[0].copy()
+        keep.append(vector)
+        vector.scale(0.)
+        for coefficient, candidate in zip(transform[:, index], candidates):
+            if coefficient:
+                vector.axpy(float(coefficient), candidate)
+        vector.scale(1. / float(np.sqrt(eigenvalues[index])))
+        result.append(vector)
+    return result, {
+        "raw_cyclic_zero_triplets": len(raw_basis),
+        "candidate_count": count,
+        "ignored_negligible_components": ignored,
+        "real_nullity": len(result),
+        "candidate_gram_eigenvalues": list(map(float, eigenvalues)),
+        "candidate_gram_rank_threshold": float(gram_tol),
+        "cyclic_zero_triplets_overcount": int(len(raw_basis) - len(result)),
+    }
 
 
 def _certify_null_bases(jaa, w, v, atol):
@@ -542,6 +576,15 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
         # this also reorthogonalizes repeated zero singular subspaces.
         w,left_orthogonalization=_realify_null_basis(raw_w, 'left', keep)
         v,right_orthogonalization=_realify_null_basis(raw_v, 'right', keep)
+        if len(v) != len(w):
+            raise UnsupportedDistributedRankReduction(
+                f"Independent real left/right kernel dimensions differ: "
+                f"right={len(v)}, left={len(w)}, "
+                f"raw CYCLIC zero counts: {kv}/{kw}")
+        # CYCLIC's 2*k zero eigenvectors may generate duplicated zero
+        # triplets. The real Gram rank, not their raw count, determines
+        # the size of the reduced KKT. Every resulting direction still
+        # faces native left/right operator and full-KKT certificates.
         null_defects=_certify_null_bases(aa,w,v,1e-9*max(1.,norm))
         b_alg=_native_b_alg(aa,augmented_rhs,n,len(a))
         keep.append(b_alg)

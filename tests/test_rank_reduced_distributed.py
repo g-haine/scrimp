@@ -289,14 +289,14 @@ class RankRules(unittest.TestCase):
         keep=[]
         v,report=ENV['_realify_null_basis']([z0,z1], 'right', keep)
         self.assertEqual(len(v),2)
-        self.assertEqual(len(report),2)
+        self.assertEqual(report['real_nullity'],2)
         np.testing.assert_allclose(
             np.stack([x.values.imag for x in v]), np.zeros((2,4)), atol=1e-14)
         self.assertLess(max(ENV['_certify_null_bases'](J, [], v, 1e-12)),1e-12)
         gram=np.array([[a.dot(b) for b in v] for a in v])
         np.testing.assert_allclose(gram,np.eye(2),atol=1e-14)
 
-    def test_realification_refuses_incomplete_or_extra_real_kernel_directions(self):
+    def test_realification_compresses_cyclic_duplicates_and_refuses_excess_modes(self):
         class Vec:
             def __init__(self, vals):
                 self.values=np.array(vals,dtype=np.complex128)
@@ -312,14 +312,48 @@ class RankRules(unittest.TestCase):
                 self.values+=c*o.values
             def scale(self,c):
                 self.values*=c
-        # k=2 claimed, but two identical complex-phase directions.
+        # CYCLIC can return duplicate zero directions; Gram rank reveals
+        # one real direction instead of blindly counting both triplets.
         v=Vec([1j,0.,0.])
-        with self.assertRaisesRegex(ValueError, 'supplies 1 independent'):
-            ENV['_realify_null_basis']([v,v.copy()],'right',[])
-        # k=1 claimed, but real/imag parts genuinely independent.
+        basis,diag=ENV['_realify_null_basis']([v,v.copy()],'right',[])
+        self.assertEqual(len(basis), 1)
+        self.assertEqual(diag['cyclic_zero_triplets_overcount'], 1)
+        # One raw zero mode cannot supply two independent real modes:
+        # that is a spectral/subspace inconsistency and must be rejected.
         v=Vec([1.,1j,0.])
-        with self.assertRaisesRegex(ValueError, 'more than 1 independent'):
+        with self.assertRaisesRegex(ValueError, 'dimension 2 incompatible'):
             ENV['_realify_null_basis']([v],'right',[])
+
+    def test_native_mpi1_reported_three_cyclic_modes_have_real_nullity_two(self):
+        """Reproduce observed MPI=1 Gram numbers: 3 modes span 2D only."""
+        class Vec:
+            def __init__(self, x):
+                self.values=np.asarray(x,dtype=np.complex128)
+            def norm(self):
+                return float(np.linalg.norm(self.values))
+            def dot(self,other):
+                return np.dot(self.values,np.conjugate(other.values))
+            def copy(self):
+                return Vec(self.values.copy())
+            def getArray(self,readonly=False):
+                return self.values
+            def scale(self,a):
+                self.values*=a
+            def axpy(self,a,other):
+                self.values+=a*other.values
+        # Three observed left basis directions lie in span(e2,e3),
+        # no matter what SLEPc claims about the 3 near-zero triplets.
+        raw=[
+            Vec([0,0,-.251738974,-.179900448]),
+            Vec([0,0,-.998635732,-.0522175761]),
+            Vec([0,0,-.0522175761,.998635732]),
+        ]
+        vectors,diag=ENV['_realify_null_basis'](raw,'left',[])
+        self.assertEqual(diag['real_nullity'],2)
+        self.assertEqual(diag['cyclic_zero_triplets_overcount'],1)
+        G=np.array([[a.dot(b) for b in vectors] for a in vectors])
+        np.testing.assert_allclose(G,np.eye(2),atol=1e-12)
+        self.assertEqual(len(vectors),2)
 
     def test_realification_uses_petsc_hermitian_dot_direction(self):
         """Vector.dot(previous) is the correct PETSc projection ordering."""

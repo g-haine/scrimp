@@ -303,3 +303,75 @@ tail -n 120 "$LOG"
 
 Do not start MPI 2/4 or the 658-DOF tank until MPI 1 native
 nullity 0/1/2 tests all PASS.
+
+## 9 December 2026 — MPI=1 native Gram reveals CYCLIC zero-mode overcount
+
+**Actual MPI=1 inspection from user** on `1ceb1cb`: PETSc is built
+with `numpy.complex128` scalars. PETSc and NumPy computed **identical**
+vector norms and Gram coefficients, so this is not a PETSc array-reading
+error. The spectral CYCLIC path delivered **three** candidate zero
+directions in both left/right subspaces, but the toy operator's
+mathematical `Jaa` has rank 2 and nullity **2**.
+
+Numerically, the 3×3 candidate Gram eigenvalues are
+
+- LEFT: approximately `[0, 1, 1.09573668]`
+- RIGHT: approximately `[0, 1, 1.28965843]`.
+
+The first vector norm was only `0.3094134` (left) or `0.5381992`
+(right), while the last two had unit norms and were orthogonal.
+The complete set is **linearly dependent** (Gram rank 2).
+There is no possible orthonormal three-vector basis for this
+two-dimensional kernel.
+
+**Mathematical origin:** CYCLIC SVD uses `H(A)=[0 A; A* 0]`, whose
+zero eigenvalue multiplicity equals **twice** the nullity of a square
+rank-deficient `A`. Near-zero cyclic eigenmodes can therefore
+overcount independent real left/right null directions if naïvely
+treated as distinct singular triplets. Merely repeating
+Gram–Schmidt cannot fix this.
+
+**Experimental revision:** `_realify_null_basis()` now forms
+the bounded, replicated small Gram matrix of **distributed PETSc**
+real/imag SLEPc kernel candidate vectors and determines its
+numerical rank by a gap-checked eigendecomposition. It constructs
+orthonormal real PETSc linear combinations for this actual
+subspace, not one per cyclic near-zero triplet. All FE matrices
+and vectors remain distributed; only a tiny (up to 2*(cap+1))
+Gram matrix is replicated. The returned report contains the
+raw near-zero triplet count, observed real nullity, Gram
+eigenvalues, rank cutoff, and mode overcount. Independently
+check left/right extracted dimensions agree, and preserve the
+existing original `||Jaa V||`, `||Jaa^T W||`, basis orthogonality,
+full original KKT, original nonlinear IFunction and rollback
+gates.
+
+**Scope and limitation:** Gram rank certifies the dimension of
+the **extracted candidate subspace**, not by itself the absence
+of every possible *unfound* kernel vector. This is a conservative
+experimental initial candidate requiring native full-KKT and
+physical residual acceptance. A separate comprehensive
+distributed rank-completeness certification remains essential
+before declaring #43 fully qualified or changing defaults.
+
+**Offline checks:** 17/17 PASS. The extra regression is based
+directly on the MPI=1 vector coefficients provided by the user
+and reproduces Gram rank 2 from 3 cyclic modes (both left and
+right), without loosening the original FE/SVD thresholds.
+
+**New native MPI=1 gate (pending)**:
+
+```bash
+cd /work
+python tests/test_rank_reduced_distributed.py
+LOG=sandbox/outputs/swe_moving_tank/issue43_slepc_native/mpi1_gram_rank.log
+mkdir -p "$(dirname "$LOG")"
+mpiexec -n 1 python -u tests/test_rank_reduced_distributed.py --native-smoke \
+    > "$LOG" 2>&1
+rc=$?
+echo "MPI 1 native exit code: $rc"
+tail -n 120 "$LOG"
+```
+
+No MPI 2/4 or real tank test until MPI=1 passes.
+No `master` merge, no Actions, no physical solver changes.
