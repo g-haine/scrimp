@@ -173,7 +173,7 @@ def visualize_wall_and_power(rows: list[dict], folder: Path, label: str) -> list
         axs[1].legend(fontsize=9)
         for ax in axs:ax.grid(alpha=0.25)
         fig.text(0.5,0.004,
-          'Reconstructed BE/BDF2 derivatives from SAVED states — NOT PETSc internal stage rates',
+          'First point = endpoint chord (NOT PETSc restart stage); later = variable-step BDF2 from saved states',
           ha='center',fontsize=8)
         name='10_BDF_candidate_power_and_chain_rule.png'
         fig.savefig(folder/name,dpi=160);plt.close(fig);names.append(name)
@@ -227,7 +227,7 @@ def visualize_weak_momentum_tests(rows: list[dict], folder: Path, label: str) ->
         axs[j,1].grid(alpha=.3)
         if len(t)>1:
             axs[j,1].axvline(t[0],color='tab:orange',lw=1,ls=':',
-                             label='assumed BE first step')
+                             label='first endpoint chord (not PETSc startup)')
             axs[j,1].legend(fontsize=8)
         for ax in axs[j]:ax.set_xlabel('Accepted-state time [s]')
     fig.suptitle(label+': two CG weak longitudinal tests; reconstructed saved-state BDF, NOT PETSc TS stages',fontsize=12)
@@ -525,7 +525,8 @@ def render_time_study_report(directory: Path) -> None:
     body.append('<p><strong>Native pass:</strong> two independent viscosity forms, three nested BDF step sizes. '
                 'Both share the same FE mesh and physical parameters.</p>')
     body.append('<p><strong>Interpretation:</strong> saved-state energy ledgers and BDF power candidates, '
-                'not native PETSc TS-stage power. The first-step derivative assumes BE and is reported separately. '
+                'not native PETSc TS-stage power. The first-step candidate is only an endpoint chord: '
+                'PETSc internally restarts BDF2 with a half-stage, not a full BE step. '
                 'The complete physical wall reaction remains open.</p>')
     body.append('<img src="time_study_ledger.png" alt="Accepted-state energy ledger vs time step">')
     body.append('<h2>Numerical table</h2><table><tr><th>dt (s)</th><th>Form</th>'
