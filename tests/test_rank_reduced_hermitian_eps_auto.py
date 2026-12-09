@@ -23,7 +23,7 @@ TREE = ast.parse(SOURCE.read_text(encoding="utf-8"), filename=str(SOURCE))
 
 NAMES = {
     "eps_shift_option", "_eps_auto_next_shift", "_UnresolvedEPSGap",
-    "direct_eps_nullspaces",
+    "_eps_rank_band_status", "direct_eps_nullspaces",
 }
 
 
@@ -72,6 +72,72 @@ class AutoEPSSelectionRules(unittest.TestCase):
             return self.env["direct_eps_nullspaces"](
                 None, self.matrix, norm, cutoff, 8, [])
 
+    def test_refined_mesh_spectral_window_is_missing_zero_not_rank_certificate(self):
+        # Original h=0.05, Jaa=332/??, MPI1 log. The 18 converged
+        # Ritz values lie in a dense nonzero band near 1.6e-6 and
+        # NONE represents the two known physical zero directions.
+        # The old auto algorithm treated the low end at 9.4e-7 as a
+        # final rank ambiguity; it never attempted the smaller target.
+        threshold=1.0010650124936385e-7
+        ritz=[
+            1.6028783277264125e-6,1.5299958172801048e-6,
+            1.677473669501071e-6,1.4593864401741331e-6,
+            1.752679067887177e-6,1.3913229832414522e-6,
+            1.8262362908962753e-6,1.3259349801940103e-6,
+            1.8934376793285234e-6,1.2632629687872226e-6,
+            1.944693709468599e-6,1.9640987745796043e-6,
+            1.2033049559169196e-6,1.1460272352282543e-6,
+            1.0913844586993934e-6,1.0393195988491913e-6,
+            9.897747408927258e-7,9.42688359424407e-7,
+        ]
+        status=self.env["_eps_rank_band_status"]
+        self.assertEqual(status(ritz,threshold,auto=True),
+                         "missing_zero_target")
+        self.assertEqual(status(ritz,threshold,auto=False),"ambiguous")
+        retry=self.env["_eps_auto_next_shift"](
+            16*threshold,threshold,min(ritz))
+        self.assertAlmostEqual(retry,min(ritz)/4)
+        self.assertGreater(retry,2*threshold)
+        # Once zero directions were actually sampled, a Ritz value in
+        # the margin must still be rejected. The rank gate is unchanged.
+        self.assertEqual(
+            status([0.,1e-19,*ritz],threshold,auto=True),"ambiguous")
+        self.assertEqual(
+            status([0.,1e-19,2e-6,-2e-6],threshold,auto=True),
+            "clear")
+
+    def test_refined_mesh_retry_still_requires_full_second_certificate(self):
+        calls=[]
+        cls=self.env["_UnresolvedEPSGap"]
+        threshold=1e-7
+        first=9.42688359424407e-7
+        def fake(slepc,mat,norm,cutoff,cap,keep,shift,**kwargs):
+            calls.append((float(shift),kwargs["allow_missing_zero_retry"]))
+            if len(calls)==1:
+                raise cls([1.6e-6,1.1e-6,first],shift,threshold,
+                          [{"requested":18}],first,
+                          reason="positive_target_missed_zero_eigenspace")
+            return {"shift":shift,"spectral_gap":5e-7}
+        outcome=self.select(fake)
+        self.assertEqual(len(calls),2)
+        self.assertTrue(all(allow for _,allow in calls))
+        self.assertAlmostEqual(calls[1][0],first/4)
+        self.assertEqual(
+            outcome["shift_selection"]["search_history"][0]["result"],
+            "positive_target_missed_zero_eigenspace")
+
+        # No successful nullspace certification => bounded fail closed.
+        calls.clear()
+        def always_bad(slepc,mat,norm,cutoff,cap,keep,shift,**kwargs):
+            calls.append(float(shift))
+            raise cls([1.6e-6,first],shift,threshold,
+                      [{"requested":18}],first,
+                      reason="positive_target_missed_zero_eigenspace")
+        with self.assertRaisesRegex(ValueError,"FAILED CLOSED"):
+            self.select(always_bad)
+        self.assertGreaterEqual(len(calls),1)
+        self.assertLessEqual(len(calls),4)
+
     def test_auto_uses_observed_positive_gap_and_retains_rank_cutoff(self):
         # Actual high-nu tank-scale figures: threshold=1e-7,
         # first nonzero sigma=1.77139163e-6 and two null directions.
@@ -79,7 +145,7 @@ class AutoEPSSelectionRules(unittest.TestCase):
         gap = 1.77139163e-6
         threshold = 1e-7
         error_cls = self.env["_UnresolvedEPSGap"]
-        def fake(slepc, mat, norm, cutoff, cap, keep, shift):
+        def fake(slepc, mat, norm, cutoff, cap, keep, shift, **kwargs):
             calls.append((norm, cutoff, cap, float(shift)))
             if len(calls) == 1:
                 raise error_cls(
@@ -102,7 +168,7 @@ class AutoEPSSelectionRules(unittest.TestCase):
 
     def test_rank_ambiguity_fails_closed_without_retry(self):
         calls = []
-        def fake(slepc, mat, norm, cutoff, cap, keep, shift):
+        def fake(slepc, mat, norm, cutoff, cap, keep, shift, **kwargs):
             calls.append(shift)
             raise UnsupportedDistributedRankReduction(
                 "Jaa rank ambiguous near cutoff")
@@ -113,7 +179,7 @@ class AutoEPSSelectionRules(unittest.TestCase):
     def test_unresolved_gap_bounded_and_never_relaxes_cutoff(self):
         calls = []
         error_cls = self.env["_UnresolvedEPSGap"]
-        def fake(slepc, mat, norm, cutoff, cap, keep, shift):
+        def fake(slepc, mat, norm, cutoff, cap, keep, shift, **kwargs):
             calls.append((cutoff, float(shift)))
             raise error_cls([0., 0., 0., 0.], shift, 1e-7,
                             [{"requested": 18}], 0.)
@@ -125,7 +191,7 @@ class AutoEPSSelectionRules(unittest.TestCase):
         self.assertTrue(all(shift > 2e-7 for cutoff, shift in calls))
 
     def test_manual_shift_preserves_old_strict_gate(self):
-        def fake(slepc, mat, norm, cutoff, cap, keep, shift):
+        def fake(slepc, mat, norm, cutoff, cap, keep, shift, **kwargs):
             return {"shift": shift, "spectral_gap": 1.77139163e-6}
         with self.assertRaisesRegex(ValueError, "Unsafe direct EPS shift"):
             self.select(fake, env_value="4e-7")
@@ -137,7 +203,7 @@ class AutoEPSSelectionRules(unittest.TestCase):
         self.assertAlmostEqual(result["shift"], 4e-7)
 
     def test_missing_shift_does_not_change_default(self):
-        self.env["_direct_eps_nullspaces_at_shift"] = lambda *a: None
+        self.env["_direct_eps_nullspaces_at_shift"] = lambda *a, **k: None
         with patch.dict(os.environ, {"SCRIMP_DAE_RANK_EPS_SHIFT": ""},
                         clear=False):
             with self.assertRaisesRegex(ValueError, "positive finite"):
@@ -158,6 +224,10 @@ class AutoEPSSelectionRules(unittest.TestCase):
     def test_source_keeps_real_spectral_and_kkt_certification(self):
         src = SOURCE.read_text(encoding="utf-8")
         self.assertIn("_check_certificate(absolute, norm, cutoff, 2*cap)", src)
+        self.assertIn(
+            "_eps_rank_band_status(\n            eigenvalues, threshold, allow_missing_zero_retry)",
+            src)
+        self.assertIn('reason="positive_target_missed_zero_eigenspace"',src)
         self.assertIn("_certify_null_bases(", src)
         self.assertIn("EPS.Which.TARGET_MAGNITUDE", src)
         self.assertIn("SLEPc", src.replace("slepc", "SLEPc"))
