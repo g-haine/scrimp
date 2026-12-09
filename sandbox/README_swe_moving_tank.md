@@ -759,3 +759,71 @@ for the resistive-port configuration. Do not silently
 reinterpret or delete the original failed run. The
 automatic generic EPS target selection and final
 master integration remain deferred as requested.
+
+## 9 Dec 2026 — automatic EPS shift for the flat-rest spin-up
+
+The short `nu=0.02` viscous resistive-port run at
+`T=.08 s` has now passed with MANUAL
+`SCRIMP_DAE_RANK_EPS_SHIFT=4e-7` and
+`SCRIMP_DAE_RANK_RELATIVE_CUTOFF=2e-11`, including
+`Jaa=172`, nullity=2, positive gap `1.77139163e-6`,
+original algebraic residual `1.21557306e-12`,
+44 accepted BDF2 steps, no rejection/nonlinear failure,
+independently validated wall/mass/torque/energy histories,
+and the existing offline PNG/GIF/HTML sidecar outputs
+(`PASS_SAVED_NATIVE_SOLUTIONS`,
+`PASS_MEDIA_GENERATED`). This short run is **not**
+steady: `omega_actual=.00472855` versus final target
+`omega_target=.8 rad/s`; `NOT_YET_NEAR_STEADY_PARABOLA`
+is expected.
+
+To avoid reproducing an ad hoc shift after changing
+viscosity, rank, FE order, etc., a GENERIC, research-only
+EPS shift selector now supports:
+```bash
+export SCRIMP_DAE_RANK_SPECTRAL_ENGINE=eps
+export SCRIMP_DAE_RANK_EPS_SHIFT=auto
+```
+Unlike the legacy manual shift, auto is a bounded,
+spectrum-guided search. Its initial trial is
+`16 * max(1e-13,relative_cutoff*||Jaa||_F)`; subsequent
+trials reduce the shift using the actual first resolved
+positive eigenvalue, with at most four shifts. The
+`SCRIMP_DAE_RANK_RELATIVE_CUTOFF` value is **never
+changed by the algorithm**; no KKT/nullspace/DAE
+certificate is weakened to obtain a result. The
+selected shift and all trials are in the new
+`ISSUE43_EPS_AUTO_SHIFT` log line and
+`hermitian_eps_shift_selection` report field.
+
+First run the source-only guard:
+```bash
+python -m py_compile scrimp/utils/rank_reduced_hermitian_eps.py \
+    scrimp/utils/rank_reduced_distributed.py \
+    tests/test_rank_reduced_hermitian_eps_auto.py
+python tests/test_rank_reduced_hermitian_eps_auto.py
+python tests/test_rank_reduced_distributed.py
+```
+Then reproduce the *same* single-form `T=.08 s` spin-up
+in a **fresh output directory**, change only
+`SCRIMP_DAE_RANK_EPS_SHIFT=auto`, leave the
+previous `SCRIMP_DAE_RANK_RELATIVE_CUTOFF=2e-11`
+in place, and validate every native source/physical
+gate with `swe_moving_tank_tests.py --check-output`
+and `swe_moving_tank_media.py`. Compare the actual
+`native_states.npz` time grid and 258-D full FE
+coefficients to the manual-shift result saved at
+`spinup_smoke_20261209_211811/native/native_states.npz`
+(without changing that archive). Only if this passes,
+`unset SCRIMP_DAE_RANK_RELATIVE_CUTOFF` and repeat
+with default `1e-10` to exercise the *adaptive*
+search across a potentially unsuitable first trial.
+Inspect original spectral gap and initial unreduced DAE
+residual in BOTH runs. The test only establishes
+short-time consistent initialization, not long-time
+parabola convergence or generic production readiness.
+
+No default SCRIMP behavior, production release, master
+branch, or GitHub Actions has been changed. Further
+generic EPS qualification remains separate from the
+current moving-tank research.
