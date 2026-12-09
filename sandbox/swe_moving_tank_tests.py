@@ -94,6 +94,99 @@ def self_test() -> None:
     print("PASS_OFFLINE_ROTATING_TANK_ANALYTIC_TESTS")
 
 
+def test_spinup_synthetic_evidence() -> None:
+    """Pure/archived-path spin-up contract: control, energy, shape and media."""
+    import tempfile
+    cfg=Physics(initial_spin=0.,bump_height=0.,spinup_target_spin=.8,
+                spinup_ramp_time=.5,spinup_relaxation_time=1.)
+    cfg.validate()
+    x=np.linspace(-cfg.length/2,cfg.length/2,101)
+    t=np.array([0.,5.,50.])
+    spin=np.array([0.,.4,cfg.spinup_target_spin])
+    parabola=np.array([centrifugal_parabola(x,cfg,w) for w in spin])
+    target=centrifugal_parabola(x,cfg,cfg.spinup_target_spin)
+    h=np.vstack([np.full_like(x,cfg.mean_depth),
+                 cfg.mean_depth+.5*(parabola[1]-cfg.mean_depth),
+                 target])
+    u=np.zeros_like(h)
+    u[1,:]=.001*np.sin(np.pi*(x-x[0])/cfg.length)
+    torque=np.array([applied_torque(tt,ww,cfg) for tt,ww in zip(t,spin)])
+    power=torque*spin
+    visc=np.array([0.,.001,0.])
+    work=cumtrapz(t,power)
+    loss=cumtrapz(t,visc)
+    energy=20000.+work-loss
+    rms=np.sqrt(np.trapezoid((h-parabola)**2,x,axis=1)/cfg.length)
+    rms_target=np.sqrt(np.trapezoid((h-target)**2,x,axis=1)/cfg.length)
+    synthetic={
+        "time":t,"xi":x,"h":h,"relative_u":u,"omega":spin,
+        "V":np.zeros_like(t),
+        "mass":np.full_like(t,cfg.rho*cfg.mean_depth*cfg.length*cfg.width),
+        "spinup_command_omega":np.array([commanded_spin(tt,cfg) for tt in t]),
+        "spinup_torque_Nm":torque,
+        "spinup_profile_rms_current_parabola_m":rms,
+        "spinup_profile_rms_target_parabola_m":rms_target,
+        "spinup_max_abs_relative_speed_mps":np.max(np.abs(u),axis=1),
+        "input_power":power,"viscous_power":visc,
+        "input_work":work,"cumulative_viscous_loss":loss,
+        "energy":energy,"energy_ledger":energy-energy[0]-work+loss,
+        "wall_u_left":np.zeros_like(t),
+        "wall_u_right":np.zeros_like(t),
+    }
+    assert abs(applied_torque(0.,0.,cfg))<1e-14
+    assert applied_torque(0.5,0.,cfg)>0
+    assert "om" in torque_macro_expression(cfg)
+    assert "exp(-t/" in torque_macro_expression(cfg)
+    audit=verify_spinup_fields(synthetic,cfg)
+    assert audit["status"]=="PASS_SPINUP_EVIDENCE_INTEGRITY"
+    assert audit["equilibrium_status"]=="NEAR_STEADY_PARABOLA"
+    assert audit["final_normalized_profile_error"]<1e-10
+    corruption=synthetic.copy()
+    corruption["input_power"]=power.copy()
+    corruption["input_power"][1]+=1.
+    try:
+        verify_spinup_fields(corruption,cfg)
+    except AssertionError as exc:
+        assert "external power" in str(exc)
+    else:
+        raise AssertionError("Reject inconsistent physical torque-power evidence")
+    corruption=synthetic.copy()
+    corruption["h"]=h.copy()
+    corruption["h"][0,0]+=.001
+    try:
+        verify_spinup_fields(corruption,cfg)
+    except AssertionError as exc:
+        assert "FLAT" in str(exc)
+    else:
+        raise AssertionError("Reject nonflat prescribed start")
+    transient=synthetic.copy()
+    transient["h"]=h.copy()
+    transient["h"][-1]=cfg.mean_depth
+    transient["spinup_profile_rms_current_parabola_m"]=rms.copy()
+    transient["spinup_profile_rms_target_parabola_m"]=rms_target.copy()
+    transient["spinup_profile_rms_current_parabola_m"][-1]=np.sqrt(
+        np.trapezoid((transient["h"][-1]-parabola[-1])**2,x)/cfg.length)
+    transient["spinup_profile_rms_target_parabola_m"][-1]=np.sqrt(
+        np.trapezoid((transient["h"][-1]-target)**2,x)/cfg.length)
+    not_yet=verify_spinup_fields(transient,cfg)
+    assert not_yet["equilibrium_status"]=="NOT_YET_NEAR_STEADY_PARABOLA"
+    # Exercise the already-existing media module with actual synthetic
+    # arrays; DO NOT generate a hypothetical figure inside the solver.
+    with tempfile.TemporaryDirectory() as work:
+        folder=Path(work)
+        png,gif=render_spinup_evidence(
+            synthetic,cfg,folder,no_gifs=False,gif_frames=3,gif_fps=2)
+        assert len(png)==2 and len(gif)==1
+        for item in png+gif:
+            file=folder/item
+            assert file.is_file() and file.stat().st_size>1000
+        pair=render_spinup_form_comparison({"data":synthetic},
+                                            {"data":synthetic},folder)
+        assert (folder/pair).stat().st_size>1000
+    print("[OK] Spin-up torque/work/energy, flat rest, reference parabola, "
+          "unreached flag and saved-state PNG/GIF")
+
+
 def unified_self_test():
     """Self-contained, no SCRIMP/PETSc/GetFEM runtime required.
 
@@ -406,6 +499,7 @@ def unified_self_test():
     print('[OK] Weak diagnostic figures exclude unavailable startup BDF rows after CSV reload')
     print('[OK] Existing-output sampled field comparison uses exactly shared time nodes')
     print('[OK] 3-level BDF study planning and observed-halving calculation')
+    test_spinup_synthetic_evidence()
     print('PASS_UNIFIED_OFFLINE_SELF_TESTS (NOT native GetFEM/PETSc)')
 
 
