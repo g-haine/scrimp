@@ -1862,6 +1862,35 @@ def source_identity():
             'format':'three Python files: simulation, tests, media; no SCRIMP library edits'}
 
 
+
+def save_native_states(path: Path, times, states) -> Path:
+    """Save an accepted SCRIMP memory trajectory in the established NPZ format.
+
+    This is the existing research driver's archive convention:
+    `native_states.npz` contains `time` and full FE-coefficient `z`.
+    The caller controls MPI ownership of the output: invoke on rank 0
+    only for shared MPI destinations. This is NOT a PETSc checkpoint or
+    the independent asynchronous trajectory writer.
+    """
+    t = np.asarray(times, dtype=np.float64)
+    if isinstance(states, np.ndarray):
+        z = np.asarray(states, dtype=np.float64)
+    else:
+        z = np.stack(
+            [np.asarray(state, dtype=np.float64).reshape(-1)
+             for state in states], axis=0)
+    if (t.ndim != 1 or t.size < 2 or z.ndim != 2 or
+            z.shape[0] != t.size or z.shape[1] < 1 or
+            not np.isfinite(t).all() or not np.isfinite(z).all() or
+            not np.all(np.diff(t) > 0.)):
+        raise ValueError("Invalid accepted FE trajectory for native_states.npz")
+    path = Path(path)
+    if path.exists():
+        raise FileExistsError(f"Refusing to overwrite saved FE states: {path}")
+    np.savez_compressed(path, time=t, z=z)
+    return path
+
+
 def run_native_case(*, cfg, args, folder, viscosity_form):
     """Exactly one native coupled fluid/rigid-tank simulation.
 
@@ -1891,10 +1920,7 @@ def run_native_case(*, cfg, args, folder, viscosity_form):
     # Exact accepted PETSc state vectors, not only sampled plotting profiles.
     # Raw state vectors can be used to reproduce/analyse FE states later with
     # the matching model/mesh, whereas fields.npz is visualization-only.
-    np.savez_compressed(folder/'native_states.npz',
-                        time=np.asarray(times, dtype=float),
-                        z=np.stack([np.asarray(z, dtype=float).reshape(-1)
-                                    for z in states],axis=0))
+    save_native_states(folder/'native_states.npz', times, states)
     data=sample_solution(sys,cfg,args.points,weak_eh_audit=args.weak_eh_audit)
     export_report(data,cfg,folder,equilibrium=args.equilibrium,
         numerical_config={
