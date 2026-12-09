@@ -8,7 +8,11 @@ Native PETSc/SLEPc MPI qualification is a separate required gate:
  mpiexec -n 1|2|4 python tests/test_rank_reduced_distributed.py --native-smoke
 """
 import ast
+import os
 import unittest
+from unittest import mock
+
+import numpy as np
 from pathlib import Path
 
 
@@ -25,6 +29,10 @@ env = {}
 exec(compile(ast.Module(body=[NODES["_eps_requested_sizes"]],
                        type_ignores=[]), str(EPS), "exec"), env)
 REQUESTS = env["_eps_requested_sizes"]
+EPS_TOL_ENV = {"np": np, "os": os}
+exec(compile(ast.Module(body=[NODES["eps_tolerance_option"]],
+                       type_ignores=[]), str(EPS), "exec"), EPS_TOL_ENV)
+EPS_TOL = EPS_TOL_ENV["eps_tolerance_option"]
 
 
 class HermitianEPSRules(unittest.TestCase):
@@ -38,6 +46,27 @@ class HermitianEPSRules(unittest.TestCase):
                 self.assertGreaterEqual(len(requests), 1)
                 self.assertEqual(requests, sorted(set(requests)))
                 self.assertLessEqual(max(requests), min(max(1, 2*n-1), 2*cap+2))
+
+    def test_explicit_eps_iteration_tolerance_controls_actual_solver(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(EPS_TOL(), 1e-12)
+        with mock.patch.dict(os.environ,
+                             {"SCRIMP_DAE_RANK_EPS_TOL": "1e-14"}):
+            self.assertEqual(EPS_TOL(), 1e-14)
+        for invalid in ("0", "-1e-14", "nan", "inf", "1e-17",
+                        "1e-9", "not-a-number"):
+            with self.subTest(value=invalid):
+                with mock.patch.dict(os.environ,
+                                     {"SCRIMP_DAE_RANK_EPS_TOL": invalid}):
+                    with self.assertRaises(ValueError):
+                        EPS_TOL()
+        solver = ast.get_source_segment(
+            TEXT, NODES["direct_eps_nullspaces"])
+        self.assertIn("requested_tol = eps_tolerance_option()", solver)
+        self.assertIn("eps.setTolerances(tol=requested_tol", solver)
+        self.assertIn("effective_tol, effective_max_it = eps.getTolerances()", solver)
+        self.assertIn("np.isclose(effective_tol, requested_tol", solver)
+        self.assertIn('"effective_tol": float(effective_tol)', solver)
 
     def test_requires_explicit_shift_and_checks_observed_gap(self):
         func = ast.get_source_segment(TEXT, NODES["eps_shift_option"])
