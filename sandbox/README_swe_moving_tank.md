@@ -1,5 +1,34 @@
 # SCRIMP — 1-D fluid + translating/yawing rigid tank
 
+## Terminology and archive compatibility (9 December 2026)
+
+**PFEM means Partitioned Finite Element Method**, the mixed finite-element
+discretization of the port-Hamiltonian system used in **both** variants.
+It is **not** the name of a viscosity model. The two forms compared here are:
+
+- `direct`: weak viscous contribution inserted directly into the momentum
+  equation.
+- `resistive_port`: the *same viscosity* represented by an explicit
+  algebraic resistive port `(f_r,e_r)`, currently in a DG1 space.
+
+**Canonical new CLI:** `--viscosity-form direct|resistive_port` and
+`--compare-viscosity-forms`. The old
+`--viscosity-form pfem` and `--compare-pfem` are accepted as input
+aliases only. Newly generated joint outputs use `direct/` and
+`resistive_port/`, with machine-readable status
+`PASS_VISCOUS_FORMULATION_PARITY_AND_WALL_DIAGNOSTICS`. The
+postprocessors and saved-output checker continue to accept previous
+`pfem/` directories, `viscosity_form: pfem` and the old
+`PASS_PFEM_DIRECT_PARITY_AND_WALL_DIAGNOSTICS` status. Historical
+archives, source hashes and filenames are **not rewritten**:
+their `pfem` refers exclusively to the old shorthand for
+`resistive_port`; this does not imply a different spatial method.
+
+This nomenclature correction changes neither GetFEM weak expressions
+nor any DAE, integration or numerical acceptance threshold. The
+historical qualification sections below preserve original logs,
+artefact names and command spelling for traceability.
+
 **One research branch:** `research/sloshing-tank`.
 **Exactly three active Python files**, in `sandbox/`:
 
@@ -22,19 +51,21 @@ Inside Docker the repository is mounted at `/work`.
 ```bash
 cd /work
 python sandbox/swe_moving_tank_scrimp.py \
-    --compare-pfem --wall-audit --scheme bdf \
+    --compare-viscosity-forms --wall-audit --scheme bdf \
     --mesh-size 0.1 --degree-h 2 --degree-u 2 \
     --quadrature-order 9 --nu 0.001 --dt 0.002 --final-time 0.04 \
     --output-dir sandbox/outputs/swe_moving_tank/three_files_reference
 ```
 
-A fresh output directory is required. The native direct and explicit-PFEM
-systems are solved independently, and numerical parity/physical runtime
-gates are still evaluated by the **simulation driver** as before.
+A fresh output directory is required. The native direct-weak-term and
+explicit-resistive-port representations are solved independently within
+the same PFEM spatial discretization. Numerical parity and physical runtime
+gates are evaluated by the **simulation driver** as before.
 The three-file refactor does **not** change the GetFEM bricks,
 the SWE/tank equations, the initial conditions or PETSc/DAE options.
 
-Each `direct/` or `pfem/` directory stores:
+Each new `direct/` or `resistive_port/` directory stores (historical:
+`pfem/` for the resistive-port variant):
 
 - `native_states.npz` — `time` and **all accepted native FE state vectors** `z`, not just visualization samples. Recreating a full GetFEM model still requires compatible SCRIMP version, original code/configuration and stored mesh.
 - `fields.npz` — saved physical field arrays on an explicitly labeled common plotting grid, plus GetFEM-integrated physical scalars.
