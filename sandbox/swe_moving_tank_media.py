@@ -1193,10 +1193,10 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
               title="Retard lié aux constantes de temps choisies")
     ax[1].legend(fontsize=9)
     ax[2].plot(t,omega-ideal_spin,
-               label="PFEM - référence simplifiée à inertie constante")
+               label="Modèle couplé - approximation à inertie constante")
     ax[2].axhline(0,ls=":",lw=1)
     ax[2].set(ylabel="Écart [rad/s]",xlabel="Temps [s]",
-              title="Effet du couplage fluide-cuve (non nul et attendu)")
+              title="Écart de modèle et d'intégration, non un test d'erreur PFEM")
     ax[2].legend(fontsize=9)
     for axes in ax: axes.grid(alpha=.3)
     fig.suptitle("La réponse idéale n'est PAS une solution exacte du modèle couplé",
