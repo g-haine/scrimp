@@ -1009,3 +1009,125 @@ MPLBACKEND=Agg python sandbox/swe_moving_tank_media.py \
 The figure is a **native finite-element dissipation
 identity**, NOT proof of a discrete BDF2 chain rule or
 an exact PETSc internal-stage energy identity.
+
+## 9 Dec 2026 — native 8-s torque spin-up: near-parabolic equilibrium and mesh-scale residual
+
+**New physically computed long run**, not interpolated/prescribed:
+`spinup_parabola_8s_20261209_215852.zip` with its corresponding
+`.log` (user-provided original numerical evidence).
+Configuration: `research/sloshing-tank`,
+`sandbox/swe_moving_tank_scrimp.py` source SHA-256
+`993697d746ef076d82034b9d87a392ba24f2807588bcca5c8c0f7747c648bd21`,
+`--viscosity-form resistive_port --wall-audit --scheme bdf`,
+`mesh_size=.1`, CG2/CG2 with DG1 resistive port,
+quadrature 9, `nu=.02`, `dt=.002`, `T=8`,
+`--bdf-startup-substeps 4`, `initial_spin=0`,
+`bump_height=0`, `target_spin=.8`, controller
+ramp time `.5`, feedback time `1`. Native MPI1,
+`SCRIMP_DAE_RANK_EPS_SHIFT=auto`, default relative rank
+cutoff `1e-10`. The rank-auto selector tried
+`1.6019865090823256e-6` then selected
+`4.4284790652427877e-7` with observed positive
+gap `1.771391626e-6`, Jaa nullity 2,
+polished null defect `7.69e-18`, reduced KKT residual
+`7.83e-27`, original initial algebraic accuracy
+`1.22e-12`. **4004 genuinely accepted BDF steps,
+0 rejections, 0 nonlinear failures**,
+4005 full `native_states.npz` FE states of 258 DOFs.
+`PASS_NATIVE_SOLVE_WITH_DIAGNOSTICS`,
+`PASS_SPINUP_EVIDENCE_INTEGRITY`,
+`NEAR_STEADY_PARABOLA`, and `PASS_MEDIA_GENERATED`
+without warnings.
+
+**Observed accepted-state values (independent reanalysis of
+`native/fields.npz` and `native/metrics.json`):**
+
+| t [s] | actual omega [rad/s] | RMS to FINAL parabola [mm] | max relative fluid speed [mm/s] |
+|---:|---:|---:|---:|
+| 0 | 0 | 9.72871 | 0 |
+| 2 | 0.596957621 | 4.32250 | 0.969997 |
+| 4 | 0.770042309 | 0.715550 | 0.189228 |
+| 6 | 0.795777524 | 0.105254 | 0.026233 |
+| 8 | 0.799408060 | 0.0302684 | 0.00408710 |
+
+The final command is `0.799999910 rad/s`; final tracking
+difference to ultimate `.8` target is **0.0740%**.
+The reduced constant-inertia tracking approximation
+`omega_ref=.8*(1-exp(-t))²` predicts
+`0.799463350 rad/s` at 8 s, close to the actual
+coupled PFEM value. The final parabolic
+edge-centre elevation difference is
+**32.573381 mm computed versus 32.571521 mm**
+for the theoretical parabola at the **actual**
+angular speed; the ideal target `.8` has 32.619776 mm.
+Mass `~3000 kg` is conserved with max relative drift
+`1.58e-13`; max relative wall speed
+`8.60e-20`; the model is symmetric and tank
+translation ends at `2.43e-16 m`.
+Native port dissipation identity max absolute defect
+`1.95e-18 W`; wall-power constraints ~`1e-19 W`.
+
+**Energy (accepted-node trapezoidal ledger ONLY,
+NOT exact PETSc TS stage power):**
+`H(0)=22072.5 J`,
+`H(8)=22395.057707734537 J`,
+`W_ext=322.5606053580753 J`,
+`D_visc=0.0028956085883154003 J`,
+final `H-H0-W_ext+D_visc=-2.01495e-6 J`.
+Peak absolute ledger defect **`0.000190283 J` at
+`t=1.1 s`** (not the same as the final defect);
+do not compare only final defect to the total Hamiltonian
+to infer exact temporal energy balance. BDF candidate
+powers rely on accepted-state reconstruction.
+
+**CRUCIAL spatial convergence warning despite numerical
+PASS:** The sample-space RMS residual to the parabola
+at **actual instantaneous speed** is non-monotone:
+`18.590 um` at `t=2`, `24.924 um` at `t=4`,
+`26.579 um` at `t=6`, and `26.810 um` at
+`t=8`. At the final time the spatial residual
+`h_h(x)-h_star(x;omega_h)` has a clearly repeated
+**mesh-scale oscillation with period `h_mesh=.1 m`**:
+approximately **-54 micrometres at FE cell
+boundaries** and **+26 micrometres at element
+midpoints**, with max abs error `53.98 um` and
+peak-to-peak ~`80 um`. Its near-periodicity is
+verified directly in `fields.npz` at xi spaced
+`1/60 m`; it cannot be explained solely by residual
+angular-speed tracking. It strongly SUGGESTS
+spatial finite-element/weak formulation effects,
+but **does not establish their scaling, cause, or
+convergence**. The smooth theoretical parabola is
+exactly representable by CG2, so the mesh-scale
+pattern merits explicit independent examination.
+
+The label `NEAR_STEADY_PARABOLA` is a defined,
+**heuristic** gate, not a proof of steady-state
+or h/dt convergence. It first becomes true
+at about **`t=5.35 s`**, once the actual omega
+is within 1% of the ultimate target while shape/
+relative velocity already satisfy their existing
+criteria. At `t=8 s`, the instantaneous RMS
+`26.810 um` is **0.276%** of target parabola
+RMS amplitude `9.72871 mm`; target-parabola
+RMS `30.268 um` is **0.311%**. The remaining
+absolute maximum speed `4.087 um/s` is small but
+nonzero. No exact stationary solve has been
+qualified.
+
+**Next scoped physical gates, BEFORE declaring
+full parabola validation:** (1) repeat
+`T=8, dt=.002, CG2/Q9, nu=.02` with
+`mesh_size=.05` and the same EPS auto selector;
+compare final and time-dependent *instantaneous*
+RMS plus cell-scale oscillation amplitude to
+`h_mesh=.1`; (2) compare `dt=.001` at the
+original mesh to isolate BDF error; (3) independently
+qualify `direct` versus `resistive_port` viscosity
+realizations within the **same PFEM**.
+All must preserve native FE states, mass, wall, torque,
+dissipation/energy, and initial algebraic certificates.
+Do not modify the physical model or hide the residual
+in plot smoothing; do not call the finite-time
+accepted-node ledger an exact stage conservation law.
+`master`, release, and GitHub Actions remain untouched.
