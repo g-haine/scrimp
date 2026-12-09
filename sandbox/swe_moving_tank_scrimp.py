@@ -111,7 +111,12 @@ class Physics:
     bump_height: float = 0.04  # Additional smooth local perturbation [m]
     initial_spin: float = 0.20 # Initial tank angular velocity [rad/s]
     force_amplitude: float = 0.0   # Applied laboratory-X force [N]
-    torque_amplitude: float = 0.0  # Applied vertical torque [N m]
+    torque_amplitude: float = 0.0  # Historical periodic vertical torque [N m]
+    # Research-only feedback spin-up experiment; None preserves every
+    # historical physical forcing and its numerical trajectories.
+    spinup_target_spin: float | None = None  # Asymptotic omega target [rad/s]
+    spinup_relaxation_time: float = 1.0  # I_ref / feedback_gain [s]
+    spinup_ramp_time: float = 0.5  # Smooth target command onset [s]
 
     def validate(self) -> None:
         positive = (
@@ -128,6 +133,18 @@ class Physics:
             raise ValueError("All parameters must be finite")
         if self.mean_depth + min(0.0, self.bump_height) <= 0:
             raise ValueError("Initial depth is not positive")
+        if self.spinup_target_spin is not None:
+            if (not np.isfinite(self.spinup_target_spin)
+                    or self.spinup_target_spin <= 0):
+                raise ValueError("Spin-up requires a finite POSITIVE target spin")
+            if (not np.isfinite(self.spinup_relaxation_time)
+                    or not np.isfinite(self.spinup_ramp_time)
+                    or self.spinup_relaxation_time <= 0 or self.spinup_ramp_time <= 0):
+                raise ValueError("Spin-up relaxation/ramp times must be finite and positive")
+            if self.initial_spin != 0. or self.bump_height != 0.:
+                raise ValueError("Spin-up requires initial_spin=0 and bump_height=0: start flat and at rest")
+            if self.torque_amplitude != 0 or self.force_amplitude != 0:
+                raise ValueError("Spin-up forbids additional periodic force/torque; use a separate experiment")
 
 
 # ---------------------------------------------------------------
@@ -139,6 +156,53 @@ def integrate(x: np.ndarray, values: np.ndarray) -> float:
     return float(np.trapezoid(values, x))
 
 
+def centrifugal_parabola(xi: np.ndarray, cfg: Physics,
+                         omega: float) -> np.ndarray:
+    """Volume-preserving hydrostatic profile at constant omega.
+
+    Reference only: never imposed as a state during physical spin-up.
+    Assumes zero centre/relative velocity.
+    """
+    xi = np.asarray(xi, dtype=float)
+    return cfg.mean_depth + omega**2/(2*cfg.gravity)*(
+        xi**2 - cfg.length**2/12)
+
+
+def spinup_inertia_reference(cfg: Physics) -> float:
+    """Uniform-depth liquid plus empty-tank vertical inertia [kg m^2]."""
+    return cfg.tank_inertia + (cfg.rho*cfg.width*cfg.mean_depth
+                               *cfg.length**3/12)
+
+
+def commanded_spin(t: float, cfg: Physics) -> float:
+    """Time-dependent target, not the simulated angular speed."""
+    if cfg.spinup_target_spin is None:
+        return 0.
+    return float(cfg.spinup_target_spin * (-np.expm1(
+        -max(float(t),0.)/cfg.spinup_ramp_time)))
+
+
+def applied_torque(t: float, omega: float, cfg: Physics) -> float:
+    """Exact Python counterpart of the native GetFEM external torque."""
+    periodic = cfg.torque_amplitude * np.sin(2*np.pi*float(t))
+    if cfg.spinup_target_spin is None:
+        return float(periodic)
+    gain = spinup_inertia_reference(cfg)/cfg.spinup_relaxation_time
+    return float(periodic+gain*(commanded_spin(t,cfg)-float(omega)))
+
+
+def torque_macro_expression(cfg: Physics) -> str:
+    """Use the REAL coupled algebraic angular speed om for feedback."""
+    periodic = f"({cfg.torque_amplitude!r}*sin(2*pi*t))"
+    if cfg.spinup_target_spin is None:
+        # Preserve the exact historic macro string when spin-up is off.
+        return f"{cfg.torque_amplitude}*sin(2*pi*t)"
+    gain = spinup_inertia_reference(cfg)/cfg.spinup_relaxation_time
+    return (f"({periodic}+({gain!r})*"
+            f"(({cfg.spinup_target_spin!r})*"
+            f"(1-exp(-t/({cfg.spinup_ramp_time!r})))-om))")
+
+
 def physical_section(xi: np.ndarray, cfg: Physics, equilibrium: bool) -> np.ndarray:
     """Depth at t=0; either a wave or the exact centrifugal parabola.
 
@@ -146,9 +210,7 @@ def physical_section(xi: np.ndarray, cfg: Physics, equilibrium: bool) -> np.ndar
     Thus adding (omega^2/(2g))*(xi**2-L**2/12) preserves mean depth.
     """
     if equilibrium:
-        return cfg.mean_depth + cfg.initial_spin**2 / (2 * cfg.gravity) * (
-            xi**2 - cfg.length**2 / 12
-        )
+        return centrifugal_parabola(xi,cfg,cfg.initial_spin)
     return cfg.mean_depth + cfg.bump_height * np.exp(
         -12.0 * (xi + 0.13 * cfg.length)**2
     )
@@ -516,7 +578,7 @@ def register_tank_gf_macros(sys, cfg: Physics) -> None:
     sys.gf_model.add_macro("urel", "(alpha_u/rho-vt*cos(theta))")
     sys.gf_model.add_macro("vtrans", "(-vt*sin(theta)+xi*om)")
     sys.gf_model.add_macro("force", f"{cfg.force_amplitude}*sin(2*pi*t)")
-    sys.gf_model.add_macro("torque", f"{cfg.torque_amplitude}*sin(2*pi*t)")
+    sys.gf_model.add_macro("torque", torque_macro_expression(cfg))
 
 
 def register_tank_ph_bricks(sys, *, S, viscosity_form: str) -> None:
@@ -867,7 +929,7 @@ def sample_solution(sys, cfg: Physics, npoints: int, *,
             "alpha_h*Grad(urel)*Grad(urel)"
         )
         F = cfg.force_amplitude * np.sin(2 * np.pi * t)
-        T = cfg.torque_amplitude * np.sin(2 * np.pi * t)
+        T = applied_torque(float(t),omega,cfg)
 
         values["h"].append(h)
         values["relative_u"].append(rel_u)
@@ -1638,7 +1700,7 @@ def native_energy_and_walls(system, cfg, times, states, *, degree_h, degree_u, i
         H=kinlong+kintrans+gravity+body
         diss=volume('4*rho*nu*alpha_h*Grad(e_u)*Grad(e_u)')
         fext=cfg.force_amplitude*np.sin(2*np.pi*float(t))
-        mext=cfg.torque_amplitude*np.sin(2*np.pi*float(t))
+        mext=applied_torque(float(t),omega,cfg)
         row={'t':float(t),'H_native_J':H,'H_fluid_long_J':kinlong,
              'H_fluid_trans_J':kintrans,'H_gravity_J':gravity,'H_rigid_J':body,
              'P_external_W':float(fext*V+mext*omega),'P_diss_gradient_W':diss,
@@ -1921,7 +1983,9 @@ AIRCRAFT_CANDIDATE = {
 
 def physical_configuration(args):
     """Presets are transparent; command-line overrides always win."""
-    base = dict(AIRCRAFT_CANDIDATE) if args.physics_preset == 'aircraft' else asdict(Physics())
+    base = asdict(Physics())
+    if args.physics_preset == 'aircraft':
+        base.update(AIRCRAFT_CANDIDATE)
     for field in base:
         value=getattr(args,field,None)
         if value is not None:
@@ -2201,7 +2265,8 @@ def temporal_study_child_command(args, destination: Path, dt:float) -> list[str]
                         str(args.bdf_startup_substeps)])
     for key in ('length','width','rho','gravity','nu','tank_mass',
                 'tank_inertia','mean_depth','bump_height','initial_spin',
-                'force_amplitude','torque_amplitude'):
+                'force_amplitude','torque_amplitude','spinup_target_spin',
+                'spinup_relaxation_time','spinup_ramp_time'):
         value=getattr(args,key)
         if value is not None:
             command.extend(['--'+key.replace('_','-'),repr(value)])
@@ -2438,6 +2503,12 @@ def main(argv: list[str]|None=None) -> int:
     ap.add_argument('--bdf-startup-substeps',type=int,choices=(1,2,4),default=1,
                     help='Research opt-in: refine ONLY the first physical BDF dt interval using native PETSc accepted steps; 1 preserves baseline')
     ap.add_argument('--final-time',type=float,default=.04)
+    ap.add_argument('--spinup-target-spin',type=float,default=None,
+                    help='Research spin-up: target omega [rad/s], requiring --initial-spin 0 --bump-height 0')
+    ap.add_argument('--spinup-relaxation-time',type=float,default=None,
+                    help='Spin feedback time constant I_ref/K [s]; default 1 s')
+    ap.add_argument('--spinup-ramp-time',type=float,default=None,
+                    help='Time constant for smooth target 1-exp(-t/ramp) [s]; default .5 s')
     ap.add_argument('--scheme',choices=('bdf','cn','theta_endpoint','theta_midpoint'),default='bdf')
     ap.add_argument('--equilibrium',action='store_true')
     ap.add_argument('--pseudo-init',action='store_true',help='Unqualified pseudo-time initializer; avoid for validation')
@@ -2490,6 +2561,8 @@ def main(argv: list[str]|None=None) -> int:
             raise ValueError('GIF frames and fps must be positive')
         if args.compare_viscosity_forms and args.pseudo_init:
             raise ValueError('Viscosity-form parity requires native algebraic DAE initialization, not --pseudo-init')
+        if args.spinup_target_spin is not None and args.equilibrium:
+            raise ValueError("Spin-up must start from a flat free surface, not --equilibrium")
         if args.bdf_startup_substeps>1 and args.scheme!='bdf':
             raise ValueError('--bdf-startup-substeps>1 requires --scheme bdf')
         if args.time_study:
