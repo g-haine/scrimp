@@ -625,7 +625,8 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
         if spectral_engine == "eps":
             # The direct Hermitian eigensolver preserves *zero* eigenmodes,
             # which SVD.CYCLIC can filter. Unlike the historic SVD mode,
-            # an explicit nonzero spectral shift is required and certified.
+            # a manual or explicitly requested automatic nonzero shift
+            # is required and independently certified.
             from scrimp.utils.rank_reduced_hermitian_eps import (
                 direct_eps_nullspaces,
             )
@@ -756,6 +757,8 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
             'hermitian_eps_shift':eps_diagnostics.get('shift'),
             'hermitian_eps_first_positive_gap':eps_diagnostics.get('spectral_gap'),
             'hermitian_eps_attempts':eps_diagnostics.get('attempts',[]),
+            'hermitian_eps_shift_selection':eps_diagnostics.get(
+                'shift_selection'),
             'nullspace_residuals':null_defects,
             'nullspace_polishing':polish_report,
             'imaginary_original_operator_max_abs':imaginary_operator_max,
