@@ -129,12 +129,14 @@ class NativeStateArchiveReuse(unittest.TestCase):
         self.assertIn("save_native_states(folder/'native_states.npz'", driver_text)
 
 class PhysicalMPIViscosityProbeReuse(unittest.TestCase):
-    def test_existing_mpi_probe_selects_direct_or_pfem_without_new_driver(self):
+    def test_existing_mpi_probe_selects_direct_or_resistive_port_without_new_driver(self):
         main = next(
             n for n in tree.body
             if isinstance(n, ast.FunctionDef) and n.name == "main")
         source = ast.get_source_segment(text, main)
-        self.assertIn('choices=("direct", "pfem")', source)
+        self.assertIn('choices=("direct", "resistive_port", "pfem")', source)
+        self.assertIn('canonical_viscosity_form(args.viscosity_form)', source)
+        self.assertIn('args.viscosity_form == "resistive_port"', source)
         self.assertIn('cfg = Physics(nu=args.nu)', source)
         self.assertIn('viscosity_form=args.viscosity_form', source)
         self.assertIn('states.shape != (t.size, dofs)', source)
@@ -145,9 +147,9 @@ class PhysicalMPIViscosityProbeReuse(unittest.TestCase):
         self.assertIn('parity = check_accepted_state_parity(', source)
         self.assertIn('save_native_states(root/"native_states.npz"', source)
         self.assertNotIn('dofs=658 algebraic=332', source)
-        self.assertNotIn('Direct run only: PFEM', source)
+        self.assertNotIn('PFEM viscosity test', source)
 
-    def test_viscous_pfem_full_coefficient_width_is_supported(self):
+    def test_resistive_port_full_coefficient_width_is_supported(self):
         times = np.arange(21,dtype=float)*.002
         coefficients = np.arange(21*258, dtype=float).reshape((21,258))
         report = CHECK(times,coefficients,times,coefficients.copy())
