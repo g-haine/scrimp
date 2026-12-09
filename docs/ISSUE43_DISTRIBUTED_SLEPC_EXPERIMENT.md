@@ -1695,3 +1695,106 @@ accepted BDF steps and viscous power/energy diagnostics.
 A synthetic PASS is **not** yet a physical PFEM PASS.
 Keep #43 open; research branch only, `[skip ci]`; no Actions,
 master, release or alternative save/export system.
+
+## 9 Dec 2026 — native physical viscous PFEM with bordered polishing PASS
+
+**The user ran the full real 258-DOF viscous PFEM shallow-water
+moving tank under MPI=1** at h=0.1, CG2/CG2–DG1, Q9,
+nu=0.001, BDF dt=0.002 until T=0.04, with the *existing*
+`sandbox/swe_moving_tank_scrimp.py`, EPS shift=2e-6,
+EPS effective tolerance=1e-14,
+`SCRIMP_DAE_RANK_NULL_POLISH=1` and bordered MUMPS algebraic
+rates. No original FE physics, rank, DAE, KKT, IFunction, BDF
+or energy tolerance was changed.
+
+Native unmodified original-operator certificates:
+```text
+ISSUE43_EPS_POLISH nullity=2 mode=bordered_mumps
+  pre_null_max_defect=1.8847123e-10
+  post_null_max_defect=7.48294351e-18
+  bordered_max_defect=3.33280134e-16
+ISSUE43_EPS_SPECTRAL Jaa_size=172 gap=3.45237807e-05
+  shift=2e-06 effective_tol=1e-14
+ISSUE43_EPS_REDUCED_KKT size=88 residual=5.20732129e-14
+ISSUE43_EPS_REACTION eta_l2=1.17011762
+  original_Jaa_correction_l2=0  [display precision]
+  algebraic_rate_residual_l2=2.93927607e-15
+SPARSE DAE augmented KKT residual=2.862692441528e-13
+Algebraic DAE initial projection:
+  true ||F_a||=2.56904819e-13
+  accuracy goal=1e-11 accuracy_met=True passes=3
+Steps: 20 (0 rejected, 0 Nonlinear solver failures)
+Nonlinear iterations: 60, Linear iterations: 63
+UNIFIED STATUS: PASS_NATIVE_SOLVE_WITH_DIAGNOSTICS
+PASS_SAVED_NATIVE_SOLUTIONS ... cases=1
+```
+
+This changes the **previous genuine PFEM physical failure** at
+`||F_a||=1.74484864e-10` into a genuine strict PASS at
+`2.56904819e-13`. The improved original Jaa nullspace from
+`1.8847123e-10` to `7.48294351e-18` removes the previously
+measured dominant reaction leakage
+`||Jaa*(V eta)||=1.7443953e-10`.
+The reduced KKT and rate reconstruction remained accurate
+throughout. The strict original PFEM algebraic state accuracy
+goal (1e-11) was **not** relaxed. Hence this is strong native
+evidence for the generic bordered basis-polishing mechanism.
+
+Physical diagnostics: 21 saved states, relative mass drift
+6.02221929e-16, total viscous loss 0.0023734228253292585 J,
+maximum relative accepted-node energy ledger defect 4.77238e-8,
+maximum relative wall speed 2.1684e-19 m/s, maximum dissipative
+port constitutive-power identity defect 6.93889e-17 W,
+and weak wall/momentum output as in the original driver.
+The accepted-node energy ledger is not an exact internal-stage
+PETSc TS energy identity; the full wetted tank wall force
+remains unqualified.
+
+### Independent archived-output parity with the PREVIOUS direct run
+
+The previous user-uploaded
+`issue43_eps_bordered_viscous_pfem_mpi1.zip` contains a
+**successful viscous direct** run with full `direct/fields.npz`,
+`direct/native_states.npz`, `direct/wall_energy_native.csv`,
+`direct/metrics.json`, before its PFEM half failed. The new
+`issue43_pfem_polished_mpi1.zip` contains the qualified new
+PFEM `native/fields.npz`, `native/native_states.npz`,
+`native/wall_energy_native.csv` and machine-readable reports.
+
+The assistant independently inspected **both supplied archives**.
+Physical constants, mesh h=0.1, CG2/CG2, Q9, BDF dt=0.002,
+T=0.04, 21 time samples and 121 visualization xi coordinates
+**match exactly**. Comparing every archived **sampled field
+and scalar** at all saved nodes gives:
+- max |h_direct - h_pfem| = 2.44249065418e-15 m
+- max |urel_direct - urel_pfem| = 9.93476134692e-15 m/s
+- max |D_direct - D_pfem| = 2.54126824835e-17 m
+- max |theta_direct - theta_pfem| = 1.73472347598e-18 rad
+- max |omega_direct - omega_pfem| = 5.55111512313e-17 rad/s
+- max |H_direct - H_pfem|, including true FE-integrated
+  wall-energy table, = 1.09139364213e-11 J
+- max |P_diss_gradient_direct - P_diss_gradient_pfem|
+  = 3.94129173742e-15 W
+- max |Yweak_sum_direct - Yweak_sum_pfem|
+  = 5.02355934628e-11 N
+- cumulative viscous losses
+  0.0023734228253292685 J (direct) vs
+  0.0023734228253292585 J (pfem), delta ~1e-17 J.
+Every common numeric array of `fields.npz` matches
+`np.allclose(rtol=2e-6,atol=1e-8)`, often much tighter.
+
+**Careful qualification boundary:** These are actual archived
+sampled physical fields/scalars and FE-integrated wall/energy
+diagnostics, *not yet* a fresh complete 2-model
+`--compare-pfem` native FE-coefficient parity run.
+The two `native_states.npz` contain different full state
+widths (178 vs 258 DOFs) and cannot be compared elementwise
+without extracting corresponding GetFEM variables. The
+existing `compare_native_fe_fields` in the research driver
+correctly does that when both in-memory models are available.
+Do not invent a new duplicate field extractor/saver or
+overstate the archived comparison as an official joint gate.
+Likewise, PFEM **MPI2/4** and a generic automatic EPS spectral
+shift remain unqualified. Preserve both archives and their
+provenance and issue #43 remains OPEN; all research work stays
+out of master/releases until the generic integration gates pass.
