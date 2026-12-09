@@ -1044,6 +1044,158 @@ def _saved_case(folder: Path, label: str) -> dict:
     return {'data':data,'rows':rows,'viscosity_form':label}
 
 
+def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
+                           folder: Path, *, no_gifs: bool,
+                           gif_frames: int, gif_fps: int) -> tuple[list[str], list[str]]:
+    """Research figures/GIF from ACTUAL saved states, no PETSc call/interpolation.
+
+    The reference parabola is a hydrostatic steady-state comparison,
+    NEVER a prescribed solution, and a time-dependent omega by itself
+    does not establish equilibrium.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import matplotlib.animation as animation
+
+    if cfg.spinup_target_spin is None:
+        return [], []
+    t=np.asarray(data["time"],dtype=float)
+    xi=np.asarray(data["xi"],dtype=float)
+    h=np.asarray(data["h"],dtype=float)
+    u=np.asarray(data["relative_u"],dtype=float)
+    omega=np.asarray(data["omega"],dtype=float)
+    command=np.asarray(data["spinup_command_omega"],dtype=float)
+    torque=np.asarray(data["spinup_torque_Nm"],dtype=float)
+    rms=np.asarray(data["spinup_profile_rms_current_parabola_m"],dtype=float)
+    rms_target=np.asarray(data["spinup_profile_rms_target_parabola_m"],dtype=float)
+    work=np.asarray(data["input_work"],dtype=float)
+    visc=np.asarray(data["cumulative_viscous_loss"],dtype=float)
+    ledger=np.asarray(data["energy_ledger"],dtype=float)
+    ref_target=centrifugal_parabola(xi,cfg,cfg.spinup_target_spin)
+    ref_current=np.array([centrifugal_parabola(xi,cfg,w) for w in omega])
+    if not (h.shape==(len(t),len(xi))
+            and u.shape==h.shape and ref_current.shape==h.shape):
+        raise ValueError("Spin-up media: incompatible saved shape/time series")
+    m_depth=cfg.mean_depth
+    # Plot DEFORMATION h - mean_depth in millimetres: the absolute
+    # ~1.5-m depth would conceal the centrifugal parabola visually.
+    fig,ax=plt.subplots(2,1,figsize=(11,9),constrained_layout=True)
+    samples=np.unique([0,len(t)//4,len(t)//2,len(t)-1])
+    for i in samples:
+        ax[0].plot(xi,1e3*(h[i]-m_depth),
+                   label=f"Calcul t={t[i]:.3g} s")
+    ax[0].plot(xi,1e3*(ref_target-m_depth),ls="--",lw=2,
+               label="Parabole théorique à la consigne finale")
+    ax[0].set(title="Mise en rotation : surface libre réelle et cible",
+              ylabel="Déformation h - h̄ [mm]")
+    ax[0].legend(fontsize=8);ax[0].grid(alpha=.3)
+    for i in samples[1:]:
+        ax[1].plot(xi,1e3*(h[i]-ref_current[i]),
+                   label=f"Erreur à ω(t), t={t[i]:.3g} s")
+    ax[1].axhline(0,ls=":",lw=1)
+    ax[1].set(xlabel="Coordonnée solidaire du réservoir ξ [m]",
+              ylabel="h - parabole(ω réel) [mm]",
+              title="Écart à la parabole de la vitesse réellement atteinte")
+    ax[1].legend(fontsize=8);ax[1].grid(alpha=.3)
+    first="12_spinup_profiles_and_parabola.png"
+    fig.savefig(folder/first,dpi=180);plt.close(fig)
+
+    fig,axs=plt.subplots(3,2,figsize=(14,11),sharex=True,
+                         constrained_layout=True)
+    axs[0,0].plot(t,omega,label="ω calculé")
+    axs[0,0].plot(t,command,ls="--",label="Consigne ω_cmd(t)")
+    axs[0,0].axhline(cfg.spinup_target_spin,ls=":",label="Cible finale")
+    axs[0,0].set(ylabel="Vitesse angulaire [rad/s]",title="Montée en rotation")
+    axs[0,0].legend(fontsize=8)
+    axs[0,1].plot(t,torque,label="Couple extérieur effectivement appliqué")
+    axs[0,1].set(ylabel="Couple [N m]",title="Commande par couple (ω non imposé)")
+    axs[0,1].legend(fontsize=8)
+    axs[1,0].plot(t,1e3*rms,label="Parabole pour ω(t)")
+    axs[1,0].plot(t,1e3*rms_target,ls="--",label="Parabole cible ω_final")
+    axs[1,0].set(ylabel="RMS de hauteur [mm]",title="Approche de l'équilibre")
+    axs[1,0].legend(fontsize=8)
+    axs[1,1].plot(t,np.max(np.abs(u),axis=1),label="max |u relatif|")
+    axs[1,1].set(ylabel="Vitesse [m/s]",title="Relaxation du fluide")
+    axs[1,1].legend(fontsize=8)
+    axs[2,0].plot(t,work,label="Travail extérieur")
+    axs[2,0].plot(t,visc,ls="--",label="Dissipation cumulée")
+    axs[2,0].set(ylabel="Énergie [J]",xlabel="Temps [s]",
+                 title="Échanges d'énergie aux états acceptés")
+    axs[2,0].legend(fontsize=8)
+    axs[2,1].plot(t,1e3*ledger,label="Défaut énergie (trapézoïdes)")
+    axs[2,1].set(ylabel="Défaut [mJ]",xlabel="Temps [s]",
+                 title="Résidu du bilan, non égal à l'erreur sur la solution")
+    axs[2,1].legend(fontsize=8)
+    for ax in axs.ravel():ax.grid(alpha=.3)
+    fig.suptitle("Contrôles physiques — excitation par couple, départ au repos",
+                 fontsize=14)
+    second="13_spinup_physical_dashboard.png"
+    fig.savefig(folder/second,dpi=160);plt.close(fig)
+    files=[first,second]
+    gifs=[]
+    if not no_gifs:
+        frames=np.unique(np.linspace(0,len(t)-1,
+                       num=min(len(t),gif_frames),dtype=int))
+        fig,ax=plt.subplots(figsize=(11,6),constrained_layout=True)
+        simulated,=ax.plot(xi,1e3*(h[0]-m_depth),
+                           lw=2,label="Surface calculée")
+        instantaneous,=ax.plot(xi,1e3*(ref_current[0]-m_depth),
+                               ls="--",label="Équilibre pour ω(t)")
+        ax.plot(xi,1e3*(ref_target-m_depth),ls=":",
+                label="Parabole cible")
+        ybounds=np.concatenate([1e3*(h-m_depth).ravel(),
+                                1e3*(ref_target-m_depth)])
+        low,high=float(np.min(ybounds)),float(np.max(ybounds))
+        padding=max(1.,.1*(high-low))
+        ax.set(xlim=(xi[0],xi[-1]),ylim=(low-padding,high+padding),
+               xlabel="Position ξ [m]",
+               ylabel="Déformation h - h̄ [mm]")
+        ax.legend(loc="best",fontsize=9);ax.grid(alpha=.3)
+        title=ax.set_title("")
+        def update(k):
+            simulated.set_ydata(1e3*(h[k]-m_depth))
+            instantaneous.set_ydata(1e3*(ref_current[k]-m_depth))
+            title.set_text(
+                f"t={t[k]:.3g} s  |  ω={omega[k]:.4g} rad/s  |  "
+                f"RMS={1e3*rms[k]:.3g} mm")
+            return simulated,instantaneous,title
+        ani=animation.FuncAnimation(fig,update,frames=frames,
+                                     interval=1000/gif_fps,blit=False)
+        movie="14_spinup_towards_parabola.gif"
+        ani.save(folder/movie,writer=animation.PillowWriter(fps=gif_fps))
+        plt.close(fig)
+        gifs.append(movie)
+    return files,gifs
+
+
+def render_spinup_form_comparison(direct: dict, resistive: dict,
+                                  folder: Path) -> str:
+    """Compare two viscosity REALIZATIONS, both with PFEM spatial method."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    a,b=direct["data"],resistive["data"]
+    ta,tb=np.asarray(a["time"]),np.asarray(b["time"])
+    if not np.array_equal(ta,tb):
+        raise ValueError("Spin-up viscous comparison: time grids differ")
+    fig,ax=plt.subplots(2,1,figsize=(11,8),sharex=True,
+                        constrained_layout=True)
+    for rows,label in ((a,"Terme faible direct"),
+                       (b,"Port résistif explicite")):
+        ax[0].plot(ta,1e3*np.asarray(
+            rows["spinup_profile_rms_current_parabola_m"]),label=label)
+        ax[1].plot(ta,rows["omega"],label=label)
+    ax[0].set(ylabel="Erreur RMS de hauteur [mm]",
+              title="Deux réalisations visqueuses dans la même méthode PFEM")
+    ax[1].set(xlabel="Temps [s]",ylabel="ω [rad/s]")
+    for axes in ax:
+        axes.legend();axes.grid(alpha=.3)
+    name="15_spinup_direct_resistive_port_parity.png"
+    fig.savefig(folder/name,dpi=160);plt.close(fig)
+    return name
+
+
 def render_saved_results(directory: Path, *, no_gifs: bool=False,
                          gif_frames: int=48, gif_fps: int=8) -> dict:
     """Render media from numerical archives; never alter solver data/report.
@@ -1081,6 +1233,17 @@ def render_saved_results(directory: Path, *, no_gifs: bool=False,
                             compute_report_budget(one['data']),_plt())
     files,gifs,warnings=generate_media(case,directory,no_gifs=no_gifs,
         gif_frames=gif_frames,gif_fps=gif_fps,compare_partner=partner)
+    if cfg.spinup_target_spin is not None:
+        try:
+            extra_figs,extra_gifs=render_spinup_evidence(
+                case["data"],cfg,directory,no_gifs=no_gifs,
+                gif_frames=gif_frames,gif_fps=gif_fps)
+            files.extend(extra_figs);gifs.extend(extra_gifs)
+            if partner is not None:
+                files.append(render_spinup_form_comparison(
+                    partner,case,directory))
+        except Exception as exc:
+            warnings.append("Spin-up numerical evidence media: "+repr(exc))
     # Reuse the original HTML renderer, but do not modify native report.json.
     create_html_overview(directory,report,files,gifs)
     manifest={'status':'PASS_MEDIA_GENERATED' if not warnings else 'PARTIAL_MEDIA',
