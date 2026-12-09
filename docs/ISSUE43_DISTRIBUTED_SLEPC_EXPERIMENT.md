@@ -888,3 +888,74 @@ and inspect `report.json`, including
 original KKT and nonlinear IFunction residuals. The physical run
 has **not yet been executed with EPS**; do not claim qualification
 until then. No master/release changes or GitHub Actions.
+
+## 9 December 2026 — physical EPS MPI=1 algebraic LSQR failure and bordered reconstruction
+
+The first physical opt-in direct-EPS run was performed at
+`h=0.025`, `CG2/CG2`, `Q9`, `nu=0`, `BDF`, `dt=0.0005`,
+`T=0.002`, 658 total DOFs, MPI=1, with the **experimental**
+`SCRIMP_DAE_RANK_EPS_SHIFT=1e-4`. Its status is **FAILED**:
+
+```text
+UnsupportedDistributedRankReduction:
+ Original Jaa algebraic rate reconstruction failed: 2.70209e-07
+```
+
+This failure happened in `_distributed_rates()` **after** the
+direct EPS spectral extraction, real nullspace and reduced KKT
+assembly/solution, at the final `KSP.LSQR` solve of
+`Jaa * adot = b_alg - Jad * xdot`. It occurred before the
+original full KKT and nonlinear IFunction checks or any accepted BDF
+states. The saved `report.json` contains only the failure and
+traceback, **not** the spectral/KKT diagnostics; the physical
+rank/gap is therefore not independently evidenced in that report.
+No numerical tolerance change is justified.
+
+The serial reference reconstructs algebraic rates via the truncated
+SVD/pseudoinverse, but the distributed native implementation uses
+plain LSQR on the singular potentially ill-conditioned Jaa. A
+positive LSQR KSP convergence reason does not imply the original
+linear system residual meets SCRIMP's independently enforced
+`1e-10*max(1,||rhs||)` bound.
+
+A new **experimental, sparse, native distributed bordered MUMPS**
+algebraic reconstruction is implemented in
+`scrimp/utils/rank_reduced_algebraic_bordered.py`:
+
+```text
+[ Jaa   W ] [ adot ] = [ rhs ]
+[ V.T   0 ] [ mu   ]   [   0 ]
+```
+
+Here `W` and `V` are already-certified real orthonormal left/right
+kernels. For compatible RHS, the multipliers `mu` should vanish;
+`V.T * adot = 0` chooses the same nullspace-orthogonal gauge.
+The solver never forms normal equations, a global dense
+pseudoinverse, or a full FE gather. It uses distributed original
+`Jaa` CSR data and PETSc/MUMPS and checks the **original**
+`Jaa*adot=rhs` defect, the bordered residual and gauge, using the
+same strict numerical acceptance threshold as before.
+
+Research-only integration `180eb7a` makes `bordered_mumps`
+the **default for the opt-in EPS spectral engine**. The historical
+SVD experimental path still uses `lsqr` by default for a
+controlled comparison, and
+`SCRIMP_DAE_RANK_ALGEBRAIC_RATE_SOLVER=lsqr|bordered_mumps`
+allows an explicit negative/positive control during research.
+This is **temporary qualification scaffolding**, not a permanent
+two-engine architecture. Diagnostics identify the reconstruction
+method. The original full-KKT and IFunction gates are unchanged.
+
+New native regression `tests/test_issue43_algebraic_bordered.py`
+(`2d1365e`) exercises a diagonal nullity-two operator, a genuinely
+nonnormal rank-two operator with different left/right kernels, a
+regular matrix, and an incompatible RHS that **must fail**
+against the original unbordered equation. All MPI 1,2,4 are intended
+to be checked.
+
+**None of these new bordered reconstructions has been run natively
+yet.** Run the small bordered test and then the original integrated
+EPS KKT suite under MPI=1,2,4, stopping on first failure, before
+any new 658-DOF physical attempt. The physical case remains
+`INCOMPLETE_OR_FAILED`, issue #43 remains open, no Actions,
+master or release changes.
