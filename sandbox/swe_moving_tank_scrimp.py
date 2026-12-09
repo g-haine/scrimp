@@ -1896,7 +1896,7 @@ def physical_configuration(args):
 def source_identity():
     path=Path(__file__).resolve()
     return {'path':str(path),'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
-            'format':'three Python files: simulation, tests, media; no SCRIMP library edits'}
+            'format':'research SCRIMP time-stepping source plus tank simulation/tests/media'}
 
 
 
@@ -2042,8 +2042,10 @@ def run_unified(args):
             scalar=compare_observables(b,v,rtol=args.rtol)
             dr=direct['rows']; pr=pfem['rows']
             fail=evaluate_gate(dr,pr,fields,scalar,rtol=args.rtol)
-            result['direct']={'initializer':direct['initializer'],'wall_summary':summarise_series(dr)}
-            result['pfem']={'initializer':pfem['initializer'],'wall_summary':summarise_series(pr)}
+            result['direct']={'initializer':direct['initializer'],'wall_summary':summarise_series(dr),
+                              'bdf_startup':direct['bdf_startup']}
+            result['pfem']={'initializer':pfem['initializer'],'wall_summary':summarise_series(pr),
+                            'bdf_startup':pfem['bdf_startup']}
             result['field_parity']=fields;result['scalar_parity']=scalar
             result['energy_max_abs_parity_J']=float(max(abs(a['H_native_J']-b['H_native_J']) for a,b in zip(dr,pr)))
             result['wall_sum_max_abs_parity_N']=float(max(abs(a['Y_weak_sum_N']-b['Y_weak_sum_N']) for a,b in zip(dr,pr)))
@@ -2071,6 +2073,7 @@ def run_unified(args):
             solo=run_native_case(cfg=cfg,args=args,folder=output/'native',viscosity_form=args.viscosity_form)
             result['native']={'initializer':solo['initializer'],
                               'states':len(solo['times']),
+                              'bdf_startup':solo['bdf_startup'],
                               'wall_summary':summarise_series(solo['rows']) if solo['rows'] is not None else None}
             result['status']='PASS_NATIVE_SOLVE_WITH_DIAGNOSTICS'
     except BaseException as ex:
@@ -2154,6 +2157,9 @@ def temporal_study_child_command(args, destination: Path, dt:float) -> list[str]
         command.append('--equilibrium')
     if args.weak_eh_audit:
         command.append('--weak-eh-audit')
+    if args.bdf_startup_substeps > 1:
+        command.extend(['--bdf-startup-substeps',
+                        str(args.bdf_startup_substeps)])
     for key in ('length','width','rho','gravity','nu','tank_mass',
                 'tank_inertia','mean_depth','bump_height','initial_spin',
                 'force_amplitude','torque_amplitude'):
