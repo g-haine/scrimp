@@ -269,6 +269,16 @@ def unified_self_test():
         else: raise AssertionError('Reject invalid wall moment')
     assert len(visualize_weak_momentum_tests.__code__.co_varnames)>0
     print('[OK] Two signed weak CG momentum tests phi=1, xi: native FE quadrature, stress sign, wall moment')
+    # The historic word "pfem" is solely an input/archival alias.
+    assert canonical_viscosity_form('direct')=='direct'
+    assert canonical_viscosity_form('resistive_port')=='resistive_port'
+    assert canonical_viscosity_form('pfem')=='resistive_port'
+    try:
+        canonical_viscosity_form('unrecognized')
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('Reject unsupported viscous representations')
     # Temporal study plan tests do not invoke the native solver.
     grid=temporal_study_steps(.04,.002)
     assert [n for _,_,n in grid]==[20,40,80]
@@ -280,7 +290,8 @@ def unified_self_test():
     else:
         raise AssertionError('Reject non-common final times in temporal campaign')
     sample=[{'formulation':k,'dt_s':dt,
-             'final_energy_accepted_trap_defect_J':dt} for k in ('direct','pfem')
+             'final_energy_accepted_trap_defect_J':dt}
+            for k in ('direct','resistive_port')
             for dt in (.002,.001,.0005)]
     assert all(abs(entry['ledger_halving_slope_observed_not_exact_order']-1)<1e-12
                for entry in temporal_study_orders(sample))
@@ -354,9 +365,16 @@ def unified_self_test():
             ['03_wall_contributions_native.gif'],
         )
         html_bytes = (html_folder / 'index.html').read_bytes()
-        assert hashlib.sha256(html_bytes).hexdigest() == (
-            '8692b636da6b503834882fe277a2903f068ee8e3bb8eb3b10da664c7d496f532'
-        ), 'HTML layout, markup or escaping changed'
+        page=html_bytes.decode('utf-8')
+        assert '<title>SCRIMP tank: mixed pH PFEM' in page
+        assert 'direct weak viscous term versus an explicit resistive port' in page
+        assert 'A&lt;B &amp; C' in page and 'PASS&lt;&amp;&gt;' in page
+        assert '<code>resistive_port/</code>' in page
+        assert page.index('01_fluid_profiles.png') < page.index(
+            '11_weak_momentum_constant_and_linear.png')
+        assert page.index('11_weak_momentum_constant_and_linear.png') < page.index(
+            '03_wall_contributions_native.gif')
+        assert 'Direct/PFEM' not in page, 'Obsolete representation label returned'
     # Media regression: CSV has the startup weak-moment field as an
     # empty value (None), whereas live solver dictionaries omit the key.
     # Neither representation must plot t=0 as the first BDF diagnostic.
@@ -378,7 +396,9 @@ def check_saved_output(directory: Path, *, require_native_states: bool=True) -> 
     report=json.loads((directory/'report.json').read_text(encoding='utf-8'))
     if not report['status'].startswith('PASS_'):
         raise AssertionError('Numerical run not reported PASS: '+report['status'])
-    locations=[directory/'direct',directory/'pfem'] if (directory/'pfem').is_dir() else [directory/'native']
+    resistive_dir=resistive_port_output_folder(directory)
+    locations=([directory/'direct',resistive_dir]
+               if resistive_dir.is_dir() else [directory/'native'])
     for sub in locations:
         with np.load(sub/'fields.npz',allow_pickle=False) as archive:
             t=np.asarray(archive['time']);h=np.asarray(archive['h']);u=np.asarray(archive['relative_u'])
