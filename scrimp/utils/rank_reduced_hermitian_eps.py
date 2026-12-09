@@ -152,21 +152,25 @@ def _eps_requested_sizes(n, cap):
 
 
 class _UnresolvedEPSGap(Exception):
-    """One converged EPS target did not separate its zeros from positives.
+    """A converged EPS target has not YET certified the zero eigenspace.
 
-    Only this outcome is eligible for another shift. Rank ambiguities,
-    eigensolver failures, insufficient nullity and inaccurate eigenpairs
-    MUST fail closed, not be hidden by further heuristic retries.
+    In auto mode, even converged eigenpairs may all lie near an overly
+    large positive shift, so zero modes remain unseen. Only a retargeted,
+    fully certified extraction is acceptable. Actual ambiguous-rank,
+    inaccurate-eigenpair and nonconvergence failures still fail closed.
     """
-    def __init__(self, eigenvalues, shift, threshold, attempts, gap):
+    def __init__(self, eigenvalues, shift, threshold, attempts, gap,
+                 reason="no_complete_resolved_gap"):
         self.gap = float(gap)
         self.shift = float(shift)
         self.threshold = float(threshold)
         self.attempts = attempts
+        self.reason = str(reason)
         super().__init__(
             "Direct Hermitian EPS lacks a complete resolved gap: "
-            f"eigenvalues={eigenvalues}, shift={shift:.9g}, "
-            f"threshold={threshold:.9g}, attempts={attempts}")
+            f"reason={self.reason}, eigenvalues={eigenvalues}, "
+            f"shift={shift:.9g}, threshold={threshold:.9g}, "
+            f"attempts={attempts}")
 
 
 def _eps_auto_next_shift(previous_shift, rank_threshold, observed_gap):
@@ -195,8 +199,33 @@ def _eps_auto_next_shift(previous_shift, rank_threshold, observed_gap):
     return candidate if candidate > 2. * threshold else None
 
 
+def _eps_rank_band_status(eigenvalues, threshold, auto):
+    """Classify a sampled EPS window without guessing the true nullity.
+
+    'missing_zero_target' is not a rank certificate: no Ritz value
+    was classified as zero, but the selected positive target gave only
+    nonzero values reaching the rank-ambiguity margin. A smaller shift
+    may reach hidden zero modes. This exception is allowed ONLY for
+    automatic targeting and MUST be followed by the unchanged full
+    certificate. Once even one zero Ritz value appears, any gray-band
+    Ritz value is a genuine unresolved rank ambiguity and must FAIL.
+    """
+    absolute = np.abs(np.asarray(eigenvalues, dtype=float))
+    if absolute.size == 0 or not np.all(np.isfinite(absolute)):
+        raise ValueError("Invalid Hermitian EPS Ritz window")
+    gray = np.any((absolute >= threshold / 10.)
+                  & (absolute <= threshold * 10.))
+    if not gray:
+        return "clear"
+    zeros = np.count_nonzero(absolute < threshold)
+    if auto and zeros == 0:
+        return "missing_zero_target"
+    return "ambiguous"
+
+
 def _direct_eps_nullspaces_at_shift(
-        slepc, matrix, norm, cutoff, cap, keep, shift):
+        slepc, matrix, norm, cutoff, cap, keep, shift,
+        *, allow_missing_zero_retry=False):
     """Compute real left/right EPS null bases at ONE shift, fully certified."""
 
     from scrimp.utils.rank_reduced_distributed import (
@@ -338,11 +367,24 @@ def _direct_eps_nullspaces_at_shift(
             x.destroy()
 
         absolute = np.abs(np.asarray(eigenvalues, dtype=float))
-        if np.any((absolute >= threshold/10.) &
-                  (absolute <= threshold*10.)):
+        band_status = _eps_rank_band_status(
+            eigenvalues, threshold, allow_missing_zero_retry)
+        if band_status == "ambiguous":
             raise UnsupportedDistributedRankReduction(
                 f"Direct Hermitian EPS rank ambiguous near cutoff: "
                 f"threshold={threshold:.17g}, eigenvalues={eigenvalues}")
+        if band_status == "missing_zero_target":
+            # The positive shift can be embedded in a dense nonzero
+            # cluster. Its Ritz vectors are accurate, yet NO zero mode
+            # was actually sampled. Do not equate this with a certified
+            # full-rank Jaa, and do not change the rank threshold.
+            # First exhaust the original bounded EPS dimension search.
+            if requested == _eps_requested_sizes(n, cap)[-1]:
+                raise _UnresolvedEPSGap(
+                    eigenvalues, shift, threshold, attempts,
+                    float(np.min(absolute)),
+                    reason="positive_target_missed_zero_eigenspace")
+            continue
         num_zero = int(np.count_nonzero(absolute < threshold))
         if num_zero > 2*cap:
             raise UnsupportedDistributedRankReduction(
@@ -412,7 +454,8 @@ def direct_eps_nullspaces(slepc, matrix, norm, cutoff, cap, keep):
         shift = eps_shift_option(norm, threshold)
         try:
             result = _direct_eps_nullspaces_at_shift(
-                slepc, matrix, norm, cutoff, cap, keep, shift)
+                slepc, matrix, norm, cutoff, cap, keep, shift,
+                allow_missing_zero_retry=False)
         except _UnresolvedEPSGap as exc:
             raise UnsupportedDistributedRankReduction(str(exc)) from exc
         result["shift_selection"] = {
@@ -433,13 +476,14 @@ def direct_eps_nullspaces(slepc, matrix, norm, cutoff, cap, keep):
     for trial in range(4):
         try:
             result = _direct_eps_nullspaces_at_shift(
-                slepc, matrix, norm, cutoff, cap, keep, shift)
+                slepc, matrix, norm, cutoff, cap, keep, shift,
+                allow_missing_zero_retry=True)
         except _UnresolvedEPSGap as exc:
             history.append({
                 "shift": float(shift),
                 "smallest_observed_nonzero": float(exc.gap),
                 "eps_attempts": exc.attempts,
-                "result": "no_complete_resolved_gap",
+                "result": exc.reason,
             })
             next_shift = _eps_auto_next_shift(
                 shift, threshold, exc.gap)
