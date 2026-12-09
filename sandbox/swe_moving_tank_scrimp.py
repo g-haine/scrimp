@@ -1,175 +1,87 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""A 1-D shallow-water tank translating AND rotating in a horizontal plane.
+"""1-D shallow-water fluid coupled to a translating and yawing rigid tank.
 
-SCRIMP research -- single-file, fully commented fluid/rigid-tank PFEM pilot.
+A self-contained SCRIMP/GetFEM/PETSc research driver for the *fluid + tank*
+subsystem. There is NO Euler--Bernoulli beam or beam discretization here.
+The current research scope is restricted to this subsystem.
 
-This one script provides both (a) the verified original direct-viscosity
-model and (b) the explicit PFEM resistive port (f_r,e_r), with optional
-independent native GetFEM wall/energy diagnostics, comparisons, PNG figures,
-animated GIFs and a convenient HTML overview of the actual solver output.
+Geometry and model
+------------------
+The tank translates by D(t) along laboratory X and rotates through theta(t)
+about the vertical Z axis. The tank-fixed coordinate xi lies in
+[-length/2,length/2]. The fluid variables are depth h(xi,t) and longitudinal
+velocity u(xi,t) relative to the tank. The narrow-width, hydrostatic 1-D
+approximation does NOT resolve transverse fluid motion or wall stresses.
 
-RESEARCH SCOPE: Fluid + translating/yawing rigid tank ONLY.
-The ultimate Euler--Bernoulli beam coupling is NOT implemented here and
-remains an open joint scientific choice for the conference contribution.
+    h_t + (h*u)_xi = 0
+    u_t + (u**2/2 + g*h)_xi
+        = (4*nu/h)*(h*u_xi)_xi - D_ddot*cos(theta) + xi*omega**2
 
-This is a translation of the user's 9-page derivation (sections 6-7).
-It deliberately models only the *rigid* tank and the liquid: NO beam yet.
+The centrifugal term xi*omega**2 is essential: for a fixed tank centre and
+constant omega, the equilibrium surface is a parabola. The coupled rigid
+motion is unknown, not imposed. Its canonical total momenta are P, Ptheta,
+with height-dependent inertia; V=D_dot and omega=theta_dot are algebraic.
 
-Geometry
---------
-    xi in [-length/2, length/2] : coordinate along the tank
-    D(t)                        : centre translation along lab X
-    theta(t)                    : rotation around vertical lab Z
-    h(xi,t), u(xi,t)            : water depth and relative LONGITUDINAL speed
-
-IMPORTANT: although rotation is perpendicular to the 1-D fluid axis,
-centrifugal acceleration xi*omega**2 is present in the water equation.
-At fixed centre and constant omega, h(xi) is PARABOLIC, not flat.
-
-The 1-D model is a thin-width reduction. The transverse velocity and
-transverse pressure distribution are not resolved. It should not be used
-for a tank whose width is comparable to its length without further study.
-
-Main equations
---------------
-  h_t + (h*u)_xi = 0
-  u_t + (u**2/2 + g*h)_xi
-      = (4*nu/h)*(h*u_xi)_xi - D_ddot*cos(theta) + xi*omega**2
-
-Instead of prescribing D(t), theta(t), the code solves their canonical
-TOTAL momenta P, Ptheta with a positive-definite height-dependent
-2-by-2 inertia matrix. States are
+States and weak-form conventions
+--------------------------------
     alpha_h = width*h
-    alpha_u = rho*(u + D_dot*cos(theta))   [absolute LONGITUDINAL speed]
-    P, D, Ptheta, theta                   [true global, lumped DOFs]
+    alpha_u = rho*(u + V*cos(theta))   # longitudinal absolute velocity scale
+    P, D, Ptheta, theta                # canonical lumped states
 
-Conjugate fields e_h, e_u and algebraic variables V=D_dot, omega=theta_dot
-are defined by the FULL Hamiltonian. This is not a forced SWE-only model.
+The equivalent weighted weak representation uses effort e_u=u and mass
+alpha_h*d_t(alpha_u), NOT d_t(alpha_h*alpha_u). Physical closed walls impose
+u=0 through weak Lagrange-multiplier constraints, not alpha_u=0.
 
-NUMERICAL CHOICE: the PDF uses the standard pairing with e_u=area*u and
-q_dot = -d_x(e_h)+..., but in SCRIMP we use its equivalent *weighted*
-form with e_u=u and area*q_dot = -area*d_x(e_h)+.... The selective
-nonlinear-mass API (SCRIMP 1.3.2) prevents a spurious q*area_dot term.
-This is the same tested weak-mass strategy as the existing sloshing_tank.py
-and gives a direct physical relative-velocity wall constraint.
+The two viscosity implementations have the same direct/port physics:
+  direct: -4*rho*nu*alpha_h*Grad(e_u)*Grad(Test_alpha_u)
+  PFEM:   f_r=Grad(e_u), e_r=4*rho*nu*alpha_h*f_r, with a DG1 port.
+The PFEM power pairing is dissipative. No second normal viscous wall-flux
+brick is inserted; wall multipliers are NOT a complete physical shell force.
 
-Physical closed walls: u(-length/2)=u(+length/2)=0, imposed by Lagrange
-multipliers as in SCRIMP's existing sloshing-tank research example.
-
-Outputs: human-readable summary.txt, timeseries.csv, fields.npz and
-three labeled PNG graphs. No fake trajectories or hidden resampling.
-
-STAGE A AUDIT ADDITIONS (post-processing only, no equation changes):
-    * exact FE-integrated mechanical / fluid energy components;
-    * native lumped angle co-energy for the canonical angular balance;
-    * a small run_configuration.json file that distinguishes CN from BDF2;
-    * a final energy-ledger defect in joules, not just H(0)-relative.
-    * original independent companion: ``tank_diagnostics.py``.
-
-REPRODUCIBLE COLLEAGUE COMMANDS (run inside the SCRIMP Docker at /work):
-
-  # Offline, no PETSc/GetFEM necessary:
+Usage inside the SCRIMP research Docker (from /work)
+----------------------------------------------------
   python sandbox/swe_moving_tank_scrimp.py --self-test
 
-  # Native benchmark: 20 BDF2 steps; both equivalent viscous forms:
-  python sandbox/swe_moving_tank_scrimp.py --compare-pfem --wall-audit \
-      --mesh-size 0.1 --degree-h 2 --degree-u 2 --quadrature-order 9 \
-      --dt 0.002 --final-time 0.04 \
-      --output-dir sandbox/outputs/swe_moving_tank/unified_pfem_20steps
-
-  # Three-level BDF study, comparing direct and PFEM at each dt:
-  python sandbox/swe_moving_tank_scrimp.py --time-study --scheme bdf \
-      --mesh-size 0.1 --degree-h 2 --degree-u 2 --quadrature-order 9 \
-      --nu 0.001 --dt 0.002 --final-time 0.04 \
-      --output-dir sandbox/outputs/swe_moving_tank/time_study_v052
-
-  # Mechanical reaction audit of ALREADY SAVED 6-run native study:
-  python sandbox/swe_moving_tank_scrimp.py --analyze-mechanical-exchange \
-      --output-dir sandbox/outputs/swe_moving_tank/time_study_v052
-
-  # Two independent WEAK longitudinal-momentum tests on a NEW native run:
-  # phi(xi)=1 and phi(xi)=xi; no modification to the physical weak forms.
   python sandbox/swe_moving_tank_scrimp.py --compare-pfem --wall-audit \
       --no-gifs --scheme bdf --mesh-size 0.1 --degree-h 2 --degree-u 2 \
       --quadrature-order 9 --nu 0.001 --dt 0.002 --final-time 0.04 \
-      --output-dir sandbox/outputs/swe_moving_tank/weak_moments_v055
+      --output-dir sandbox/outputs/swe_moving_tank/native_reference
 
-  # Exploratory aircraft fuel tank: CANDIDATE, not validated or published:
-  python sandbox/swe_moving_tank_scrimp.py --physics-preset aircraft \
-      --viscosity-form pfem --scheme bdf --final-time 0.04 \
-      --output-dir sandbox/outputs/swe_moving_tank/aircraft_candidate_001
+  python sandbox/swe_moving_tank_scrimp.py --time-study --scheme bdf \
+      --dt 0.002 --final-time 0.04 \
+      --output-dir sandbox/outputs/swe_moving_tank/three_time_steps
 
-For the 20-step comparison, open ONLY output-dir/index.html to show the
-current plots/GIFs. To inspect the full research code, open THIS file.
-Numerical evidence is also in direct/, pfem/, report.json and CSV/NPZ.
+  python sandbox/swe_moving_tank_scrimp.py --analyze-time-study \
+      --output-dir sandbox/outputs/swe_moving_tank/three_time_steps
 
-UNIFIED RESEARCH ADDITIONS (through v0.5.5):
-    * --compare-pfem --wall-audit: two CG weak longitudinal test functions,
-      phi=1 (force units) and phi=xi (spatial-moment units); evaluate the
-      CURRENT weak bricks without altering the solver, preserve the signed
-      Y_L and Y_R traces and the PFEM DG1 resistive contribution, save both
-      residual histories and 11_weak_momentum_constant_and_linear.png.
-      NEW native validation is required: offline tests do not prove closure.
-    * --analyze-mechanical-exchange: offline BDF2 generalized actions,
-      independent fluid momentum reconstruction and INCOMPLETE end-wall
-      stress proxies; append plots and CSV to the existing index.html;
-    * --time-study: automatic 3-level temporal refinement, fully native
-      direct/PFEM child runs using the SAME source; summary HTML/CSV/PNG;
-    * --viscosity-form direct|pfem (same equations, explicit resistive port);
-    * --compare-pfem: independent native direct/PFEM solves and stringent
-      saved-state field/energy/mass/wall/port-power parity checks;
-    * --wall-audit: native FE wall traces, reactions, hydrostatic and viscous
-      actions, BDF candidate residual (NOT a native PETSc TS stage residual);
-    * native v0.5.1 confirmed post-start candidate BDF power residuals
-      3.49e-9 W (direct), 4.72e-9 W (PFEM). The first-step BE
-      candidate residual is 0.695 W; true PETSc startup is NOT known.
-    * corrected v0.4 diagnostic: FE efforts must be sampled at the SAME
-      saved time as BE/BDF2 state rates, not held at the final state;
-    * new FE-native power pairing: integrate e_h*alpha_h_dot +
-      alpha_h*e_u*q_dot plus lumped canonical powers with candidate BE/BDF2
-      coefficient rates, exposing the discrete chain-rule contribution;
-      renders 10_BDF_candidate_power_and_chain_rule.png when BDF is selected;
-    * --physics-preset aircraft: optional *proposed*, not validated Jet A-1
-      fuel tank parameters, distinct from the original pilot defaults;
-    * readable native outputs, scientific plots, and genuinely time-dependent
-      GIFs generated from accepted PETSc states; no synthetic motion;
-    * single source file: no AST clone and no extra sandbox Python imports
-      needed for the PFEM/wall/energy work.
+  python sandbox/swe_moving_tank_scrimp.py --analyze-mechanical-exchange \
+      --output-dir sandbox/outputs/swe_moving_tank/three_time_steps
 
-ALREADY OBSERVED IN LOCAL NATIVE RESEARCH RUNS (not regenerated here):
-  * 72-case time-rule study: CN and theta_endpoint agree; some genuine
-    non-endpoint midpoint trajectories have inconsistent saved DAE endpoints.
-  * h/p comparisons: CG2/CG2 promising vs CG3/CG2 in the tested unforced
-    wave; this is NOT proof of general element-space optimality.
-  * Native weak e_h FE residual and Q9/Q13 comparisons checked separately.
-  * PFEM direct/port 2-step and 20-step BDF2, h=0.1, CG2/CG2--DG1, Q9,
-    nu=0.001: 20 accepted steps, 21 states, 0 rejections/failures.
-    Max native coefficient deviations: alpha_h 2.22e-15, q 4.94e-12.
-    Max discrepancy of port dissipation identities: 1.39e-16 W.
-    Accepted-node total-energy/trapezoid defect: ~1.07e-3 J (NOT a
-    native PETSc stage-power test). Full wall force remains UNQUALIFIED.
-  * Beam: NOT implemented; possible conference scope is an OPEN decision.
+The native solver writes FE state fields, CSV/JSON diagnostics, PNGs, optional
+GIFs and a navigable HTML report of actual accepted PETSc states. Both the
+viscosity parity tests and the exactly representable weak tests phi=1 and
+phi=xi have passed the native 20-step serial BDF reference (8 Dec 2026).
+The three-level time study has passed in the same research configuration.
+These are case-specific numerical checks, not a proof of general equivalence.
 
+Critical interpretation limits
+------------------------------
+* Saved-state BE/BDF2 derivatives are reconstructions, NOT measured PETSc
+  internal TS-stage/startup derivatives. The first step is reported separately.
+* The energy ledger integrates accepted-state power with trapezoidal time
+  quadrature. Its observed near-quadratic decay is NOT an exact discrete
+  Hamiltonian identity or a proven full-state convergence order.
+* Hydrostatic, viscous and multiplier wall contributions are exported
+  separately. A complete physical load on the wetted tank shell has NOT
+  been independently reconstructed from this reduced 1-D fluid model.
+* The aircraft preset is an exploratory parameter proposal, NOT a validated
+  aircraft/fuel simulation. The optional legacy --weak-eh-audit is the only
+  research path that imports the separate tank_weak_eh.py helper.
 
-
-DISCLAIMER
-----------
-The model has passed earlier native BDF2 and TSCN research experiments,
-but TSTHETA non-endpoint has NOT been qualified on this DAE. Its algebraic
-endpoint states may be inconsistent although its internal stages converge.
-The authoring environment does not contain native GetFEM / PETSc; new
-integrator configurations have only been verified off-line so far.
-
-Examples (from an existing SCRIMP research checkout / dev container):
-
-  python swe_moving_tank_scrimp.py --self-test
-
-  python swe_moving_tank_scrimp.py --final-time 0.04 --dt 0.002 \\
-      --mesh-size 0.25 --output-dir outputs/swe_rotating/pilot
-
-  python swe_moving_tank_scrimp.py --equilibrium --final-time 0.04 \\
-      --output-dir outputs/swe_rotating/equilibrium
+The technical baseline, source SHA-256, native results and regression gates
+are documented in sandbox/README_swe_moving_tank.md and
+sandbox/SWE_MOVING_TANK_P1_AUDIT.md. No SCRIMP library edits are required.
 """
 
 from __future__ import annotations
@@ -2157,8 +2069,13 @@ def write_wall_history_gif(rows: list[dict], folder: Path, *, max_frames: int=48
     return name
 
 
-def create_html_overview(folder: Path, report: dict, graphics: list[str], gifs: list[str]):
-    """Clickable local index.html; scientific provenance stays in report.json."""
+def render_html_overview(report: dict, graphics: list[str], gifs: list[str]) -> str:
+    """Render the existing evidence page without touching the filesystem.
+
+    Keep its labels, escaping, ordering, and markup byte-for-byte identical
+    to the native-qualified baseline. HTML is presentational, not a power
+    balance or a numerical acceptance gate.
+    """
     from html import escape
     def e(v): return escape(str(v))
     titles={
@@ -2193,7 +2110,14 @@ img{{height:auto;object-fit:contain}}code{{background:#edf1f6;padding:2px 6px}}
 <code>direct/</code>, <code>pfem/</code> (comparison), <code>*.csv</code> and
 <code>*.npz</code> for exact evidence. The research source and SHA-256 are in the report.</p></section>
 </body></html>'''
-    (folder/'index.html').write_text(html,encoding='utf-8')
+    return html
+
+
+def create_html_overview(folder: Path, report: dict, graphics: list[str], gifs: list[str]):
+    """Write the historical index.html schema using the pure renderer."""
+    (folder/'index.html').write_text(
+        render_html_overview(report, graphics, gifs), encoding='utf-8')
+
 
 
 def comparison_figure(direct: list[dict], pfem: list[dict], folder: Path) -> str:
@@ -3392,6 +3316,23 @@ def unified_self_test():
     except ValueError as exc: assert 'time-aligned' in str(exc)
     else: raise AssertionError('Reject mismatched saved-state FE wall traces')
     print('[OK] Mechanical actions: FE momentum reconstruction, BDF2 closure, and time alignment')
+    # Presentation-only regression: the P1-A HTML extraction must not
+    # change markup bytes, escaping, title ordering or filenames.
+    # Deliberately use characters needing HTML escaping in the fixture.
+    import tempfile
+    with tempfile.TemporaryDirectory() as html_temp:
+        html_folder = Path(html_temp)
+        create_html_overview(
+            html_folder,
+            {'status': 'PASS<&>',
+             'scientific_limitations': ['A<B & C', 'Unqualified wall force']},
+            ['01_fluid_profiles.png', '11_weak_momentum_constant_and_linear.png'],
+            ['03_wall_contributions_native.gif'],
+        )
+        html_bytes = (html_folder / 'index.html').read_bytes()
+        assert hashlib.sha256(html_bytes).hexdigest() == (
+            '8692b636da6b503834882fe277a2903f068ee8e3bb8eb3b10da664c7d496f532'
+        ), 'HTML layout, markup or escaping changed'
     print('[OK] Existing-output sampled field comparison uses exactly shared time nodes')
     print('[OK] 3-level BDF study planning and observed-halving calculation')
     print('PASS_UNIFIED_OFFLINE_SELF_TESTS (NOT native GetFEM/PETSc)')

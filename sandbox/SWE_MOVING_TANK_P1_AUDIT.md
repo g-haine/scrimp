@@ -86,4 +86,18 @@ The 170-line module docstring still says the new weak tests require native valid
 - **P1-D (last):** reorganize `create_scrimp_system()` into explicit model/domain, states/FEM, bricks, boundary controls, initialization and TS-option blocks; no brick text/argument changes; repeat native qualification.
 - **P2/P3 later:** define demonstrable semi-discrete pH power identity for fluid+tank, then build a longer physical simulation and independent convergence evidence. **P4/P5 (beam) excluded.**
 
-**Status:** audit done; qualified Python source deliberately **unchanged**. This document specifies what P1 must preserve; it does not assert that a refactor or a new native run has already happened.
+## P1-A completed — documentation and HTML rendering (9 December 2026)
+
+- **Commit scope:** one canonical Python file plus audit/README documentation on `research/sloshing-tank`. No GetFEM brick, physics state, solver parameter, source data or other branch edited.
+- The module docstring is condensed and scientifically updated: the three-level time study and the two native weak momentum tests are now correctly described as **performed**; the beam is definitively out of the code scope; the exploratory aircraft preset is not called validated. Optional `--weak-eh-audit` dependency is disclosed.
+- The old `create_html_overview()` now writes the output of a new **pure** `render_html_overview()`. HTML labels, asset order, escaping, filenames and output markup are unchanged.
+- The offline `--self-test` includes a **golden SHA-256** check on HTML with escaping and both PNG/GIF references. This explicitly guards the user-visible report layout against accidental changes.
+- Source-only structural comparison: **every original function/class AST remains unchanged** except `create_html_overview` (presentation extraction) and `unified_self_test` (added regression fixture).
+- **Native-data export regression:** replayed the saved `fields.npz` and parameters from **both** `direct/` and `pfem/` in `weak_moments_v055.zip` through the old/new `export_report`. `summary.txt`, CSV, JSON, compressed NPZ and all three PNGs matched **byte-for-byte** in each variant. HTML generated from the archived native comparison report also matched byte-for-byte.
+- `py_compile` and `--self-test` PASS locally (no GetFEM/PETSc in the authoring environment). **A new native solve has not yet been executed for P1-A.** The physics-qualified SHA-256 below remains the *baseline*, not the hash of the P1-A source.
+- New P1-A source SHA-256: `39fb7af4f9386b203ac13e690c1b09595d2dfca6049396b807a8cce1a49777d1`; Git blob `6d34de6c4a0c8dbd426efd989b4b34f108a60e66`.
+- **P1-B next:** isolate pure reductions, serialization and plotting inside `export_report()` with the same bytewise fixture, then run a native direct/PFEM comparison before accepting numerically sensitive refactoring.
+
+**Behavioral scope:** command-line options/defaults, existing report/output schemas and the numerical code are unchanged. `--help` necessarily displays the revised shorter module description; no flags or defaults were changed. Do not equate this local regression with a new native qualification.
+
+**Status:** audit and first presentation-only refactoring completed; numerical source code unchanged, native requalification of the new source still pending.

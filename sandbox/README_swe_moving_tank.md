@@ -61,6 +61,24 @@ The detailed source audit, concrete maintenance risks and staged refactoring
 criteria are in [`SWE_MOVING_TANK_P1_AUDIT.md`](SWE_MOVING_TANK_P1_AUDIT.md).
 The qualified script is intentionally unchanged at this stage.
 
+## P1-A — Presentation cleanup done (9 December 2026)
+
+This branch includes the first behavior-preserving maintenance pass:
+
+- Simplified and corrected the 1-file module documentation.
+- Extracted pure HTML rendering from `create_html_overview()`.
+- Added an exact-byte golden HTML regression to `--self-test`.
+- Replay of both prior direct/PFEM native `fields.npz` datasets through
+  `export_report()` gave **byte-identical CSV/JSON/NPZ/PNG/TXT**, and the
+  archived comparison report produced **byte-identical HTML**.
+
+The numerical equations, model assembly, solver, CLI flags/defaults, plot
+values and file schemas have **not** changed. The new source SHA-256 is
+`39fb7af4f9386b203ac13e690c1b09595d2dfca6049396b807a8cce1a49777d1`.
+The original source hash in the qualified-baseline section remains the
+provenance of `weak_moments_v055.zip`. Native GetFEM/PETSc requalification
+of the refactored source is **still pending**.
+
 ## Next code step (P1)
 
 Audit and simplify the **single** canonical Python source, with no numerical
