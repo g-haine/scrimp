@@ -700,3 +700,46 @@ done
 This still only qualifies bounded **synthetic** MPI operator/kernels,
 not arbitrary numerical-rank completeness or the physical 658-DOF
 DAE. Keep #43 open; no Actions, release or master changes.
+
+## 9 December 2026 — MatNest MPI global block index mapping
+
+Native `MPI=1` direct EPS probe again passed both rank-two
+synthetic cases, with real left/right nullities 2 and strict original
+operator residuals. The source-only six pure/mixed projected half
+tests also passed.
+
+The subsequent `MPI=2` direct EPS test converged all eight
+eigenpairs of the diagonal synthetic 8x8 Hermitian operator, but
+all four zero eigenvectors appeared to be *purely right-sided* with
+`left_norm=1e-17..2e-16` and `right_norm=1`. The updated probe
+correctly refused the missing left nullspace.
+
+**Root-cause hypothesis (strong, not yet native-verified):**
+The probe incorrectly scattered the split `H(A)` eigenvectors by
+assuming global indices `[0,n)` and `[n,2n)`. PETSc MatNest
+global ordering is MPI rank-local/interleaved by default; the actual
+global DOF positions of the two nested blocks must be obtained
+from the MatNest's `getNestISs()`. Splitting at a fixed `n` may
+represent MPI ownership regions rather than the left/right fields,
+explaining the otherwise impossible result of four independent zero
+eigenvectors in a two-dimensional right nullspace. The
+`MPI=1` ordering masks this error.
+
+The **probe-only** correction `1d7e2bf` retrieves
+`_, nest_column_iss = nest.getNestISs()` before converting the
+distributed MatNest to AIJ; the two PETSc VecScatter operations now
+use the *actual global block column IS indices* while preserving
+`A`'s native left/right Vec layouts. The code checks local index
+count/range, conserves global eigenvector norm across both halves,
+and rejects mutually nonorthogonal zero EPS eigenvectors before
+real Gram and native original-operator certificates.
+Static source regression `ed3c3f5` guards against reintroducing
+global fixed offsets. The SCRIMP backend and physical model are
+unchanged. Neither MPI2 nor MPI4 are natively qualified yet.
+
+**Native gate:** after updating the host research branch,
+`python tests/test_issue43_direct_eps_half_projection.py` and
+`mpiexec -n 1/2/4 python -u sandbox/probe_issue43_direct_eps_mpi.py`,
+stopping on first error and recording diagnostic logs. The full
+physical 658-DOF case, arbitrary numerical nullity/completeness,
+MPI scaling and KKT/IFunction residual gates remain pending.
