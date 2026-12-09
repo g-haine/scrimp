@@ -1,5 +1,21 @@
 # P1 — Code audit: translating/yawing fluid + rigid tank
 
+> **Terminology erratum (9 December 2026).** This is an immutable
+> historical engineering audit; the labels `direct/PFEM`,
+> `PFEM port`, `--compare-pfem`, archived `pfem/` paths and
+> `PASS_PFEM_DIRECT_PARITY_AND_WALL_DIAGNOSTICS` are reproduced
+> verbatim as original evidence. **PFEM is the Partitioned Finite
+> Element Method**, the mixed finite-element discretization used
+> by **both** variants. The actual choice is between a
+> **direct weak viscosity term** and an **explicit algebraic
+> resistive port** `(f_r,e_r)`. New names are
+> `direct`/`resistive_port`,
+> `--compare-viscosity-forms` and
+> `PASS_VISCOUS_FORMULATION_PARITY_AND_WALL_DIAGNOSTICS`.
+> Old command/path/report spellings remain accepted by the
+> current research branch. See `README_swe_moving_tank.md`
+> for current terminology and compatibility behavior.
+
 **Date:** 2026-12-09  
 **Branch:** `research/sloshing-tank`  
 **Scope:** `sandbox/swe_moving_tank_scrimp.py` **only** (3,479 lines; 189,448 bytes, 58 top-level classes/functions).  
