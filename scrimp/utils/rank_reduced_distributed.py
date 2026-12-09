@@ -452,7 +452,8 @@ def _mumps_solve(kkt, rhs, keep):
 
 
 def _distributed_rates(mdd, jad, aa, w, v, reduced_solution,
-                       b_alg, augmented_rhs, d, a, keep):
+                       b_alg, augmented_rhs, d, a, keep,
+                       rate_method="lsqr"):
     """Reconstruct all native rates and multiplier reactions, no gather."""
     n=len(d)+len(a)
     nd,na=len(d),len(a)
@@ -489,34 +490,50 @@ def _distributed_rates(mdd, jad, aa, w, v, reduced_solution,
     if projected > 1e-9*max(1.,float(rhs.norm())):
         raise UnsupportedDistributedRankReduction(
             f"Differentiated algebraic RHS incompatible with left nullspace: {projected:.6g}")
-    adot=aa.createVecRight()
-    keep.append(adot)
-    adot.set(0.)
-    ksp=PETSc.KSP().create(comm=aa.getComm())
-    keep.append(ksp)
-    ksp.setOptionsPrefix("scrimp_dae_rank_algebraic_")
-    ksp.setOperators(aa)
-    ksp.setType(PETSc.KSP.Type.LSQR)
-    ksp.getPC().setType(PETSc.PC.Type.NONE)
-    ksp.setTolerances(rtol=1e-13,atol=1e-13,max_it=max(2000,10*na))
-    ksp.setFromOptions()
-    ksp.solve(rhs,adot)
-    if int(ksp.getConvergedReason()) <= 0:
+    rate_report={"backend":rate_method}
+    if rate_method == "bordered_mumps":
+        from scrimp.utils.rank_reduced_algebraic_bordered import (
+            reconstruct_bordered_algebraic_rate,
+        )
+        adot,rate_report=reconstruct_bordered_algebraic_rate(
+            aa,rhs,w,v,keep)
+        rate_error=rate_report["original_algebraic_residual_l2"]
+    elif rate_method == "lsqr":
+        adot=aa.createVecRight()
+        keep.append(adot)
+        adot.set(0.)
+        ksp=PETSc.KSP().create(comm=aa.getComm())
+        keep.append(ksp)
+        ksp.setOptionsPrefix("scrimp_dae_rank_algebraic_")
+        ksp.setOperators(aa)
+        ksp.setType(PETSc.KSP.Type.LSQR)
+        ksp.getPC().setType(PETSc.PC.Type.NONE)
+        ksp.setTolerances(rtol=1e-13,atol=1e-13,max_it=max(2000,10*na))
+        ksp.setFromOptions()
+        ksp.solve(rhs,adot)
+        if int(ksp.getConvergedReason()) <= 0:
+            raise UnsupportedDistributedRankReduction(
+                f"Algebraic rate LSQR failed: {ksp.getConvergedReason()}")
+        # Historical LSQR route retained for controlled comparison.
+        for basis in v:
+            adot.axpy(-basis.dot(adot),basis)
+        check=aa.createVecLeft()
+        try:
+            aa.mult(adot,check)
+            check.axpy(-1.,rhs)
+            rate_error=float(check.norm())
+        finally:
+            check.destroy()
+        if rate_error > 1e-10*max(1.,float(rhs.norm())):
+            raise UnsupportedDistributedRankReduction(
+                f"Original Jaa algebraic rate reconstruction failed: {rate_error:.6g}")
+        rate_report.update({
+            "ksp_reason":int(ksp.getConvergedReason()),
+            "ksp_iterations":int(ksp.getIterationNumber()),
+            "original_algebraic_residual_l2":rate_error})
+    else:
         raise UnsupportedDistributedRankReduction(
-            f"Algebraic rate LSQR failed: {ksp.getConvergedReason()}")
-    # Explicitly choose the nullspace-orthogonal gauge.
-    for basis in v:
-        adot.axpy(-basis.dot(adot),basis)
-    check=aa.createVecLeft()
-    try:
-        aa.mult(adot,check)
-        check.axpy(-1.,rhs)
-        rate_error=float(check.norm())
-    finally:
-        check.destroy()
-    if rate_error > 1e-10*max(1.,float(rhs.norm())):
-        raise UnsupportedDistributedRankReduction(
-            f"Original Jaa algebraic rate reconstruction failed: {rate_error:.6g}")
+            f"Unknown algebraic rate method {rate_method!r}")
     result=augmented_rhs.duplicate()
     keep.append(result)
     result.set(0.)
@@ -536,7 +553,7 @@ def _distributed_rates(mdd, jad, aa, w, v, reduced_solution,
         result.setValues((n+reaction_compact).astype(PETSc.IntType),
                          reactions.getArray(readonly=True))
     result.assemble()
-    return result, rate_error, projected, list(map(float,eta))
+    return result, rate_error, projected, list(map(float,eta)), rate_report
 
 
 def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
@@ -624,8 +641,17 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
         reduced,rhs=_form_reduced_kkt(
             mdd,jda,jad,w,v,augmented_rhs,b_alg,d,n,keep)
         solution,reason,its,kkt_defect=_mumps_solve(reduced,rhs,keep)
-        result,rate_error,projected,eta=_distributed_rates(
-            mdd,jad,aa,w,v,solution,b_alg,augmented_rhs,d,a,keep)
+        rate_method=os.environ.get(
+            "SCRIMP_DAE_RANK_ALGEBRAIC_RATE_SOLVER",
+            "bordered_mumps" if spectral_engine == "eps" else "lsqr",
+        ).strip().lower()
+        if rate_method not in ("lsqr", "bordered_mumps"):
+            raise UnsupportedDistributedRankReduction(
+                "SCRIMP_DAE_RANK_ALGEBRAIC_RATE_SOLVER must be "
+                "lsqr or bordered_mumps")
+        result,rate_error,projected,eta,rate_report=_distributed_rates(
+            mdd,jad,aa,w,v,solution,b_alg,augmented_rhs,d,a,keep,
+            rate_method=rate_method)
         # Complete original unreduced residual is mandatory, including
         # the algebraic differentiated block, even though its KKT is singular.
         # Reuse the caller's original KKT constructor (native distributed AIJ)
@@ -653,6 +679,8 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
             'right_nullspace_orthogonalization':right_orthogonalization,
             'reduced_residual_l2':kkt_defect,
             'algebraic_rate_residual_l2':rate_error,
+            'algebraic_rate_solver':rate_method,
+            'algebraic_rate_solver_diagnostics':rate_report,
             'algebraic_rhs_left_projection':projected,
             'reaction_eta':eta,
             'native_mumps_ksp_reason':reason,
