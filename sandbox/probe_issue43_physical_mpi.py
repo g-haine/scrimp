@@ -10,7 +10,7 @@ successful serial physical case:
 
 The SAME untouched physical model, degree, viscosity form and BDF
 integrator are used as in the serial accepted run; CLI options select
-either the earlier inviscid direct smoke or the qualified viscous PFEM
+either the earlier inviscid direct smoke or the qualified viscous resistive-port
 configuration. Each rank has its own output folder, avoiding the main
 research driver's shared CSV/JSON/NPZ writers racing under MPI.
 The existing tank driver exports full FE states once from rank zero;
@@ -85,13 +85,15 @@ def main():
     parser.add_argument("--reference-state-file", type=Path,
                         help="Previously qualified MPI=1 native_states.npz "
                              "of the SAME viscosity formulation")
-    parser.add_argument("--viscosity-form", choices=("direct", "pfem"),
+    parser.add_argument("--viscosity-form",
+                        choices=("direct", "resistive_port", "pfem"),
                         default="direct")
     parser.add_argument("--nu", type=float, default=0.0)
     parser.add_argument("--mesh-size", type=float, default=0.025)
     parser.add_argument("--dt", type=float, default=0.0005)
     parser.add_argument("--final-time", type=float, default=0.002)
     args = parser.parse_args()
+    args.viscosity_form = canonical_viscosity_form(args.viscosity_form)
     if (not all(np.isfinite(x) for x in
                 (args.nu, args.mesh_size, args.dt, args.final_time))
             or args.nu < 0 or args.mesh_size <= 0
@@ -131,7 +133,7 @@ def main():
     require(init, reduced.get("algebraic_rate_solver") == "bordered_mumps",
             "Wrong algebraic reconstruction engine")
     # This original moving-tank model has two hidden constraints in
-    # both tested formulations; the resistive PFEM port adds *regular*
+    # both tested formulations; the explicit resistive port adds *regular*
     # algebraic equations, not additional hidden constraints. Avoid
     # hardcoded total FE/DAE sizes so mesh and formulation may vary.
     expected_nullity = 2
@@ -144,10 +146,10 @@ def main():
             "Physical hidden-constraint dimension differs from serial oracle")
     require(init, reduced.get("reduced_size") == differential_dofs + expected_nullity,
             "Physical reduced KKT dimension differs from original DAE layout")
-    if args.viscosity_form == "pfem":
+    if args.viscosity_form == "resistive_port":
         require(init,
                 reduced.get("nullspace_polishing", {}).get("enabled") is True,
-                "PFEM viscosity test must certify opt-in nullspace polishing")
+                "Resistive-port viscosity test must certify opt-in nullspace polishing")
     require(init, int(getattr(model, "last_ts_converged_reason", 0)) > 0,
             "Native PETSc BDF TS did not converge")
 
@@ -279,7 +281,7 @@ def main():
                 "ranks":evidence,
                 "caveats":[
                     "Physical field, mass, energy and wall diagnostics not re-evaluated in MPI.",
-                    "This does not independently re-evaluate the PFEM port power identity under MPI.",
+                    "This does not independently re-evaluate the explicit resistive-port power identity under MPI.",
                     "The numeric EPS shift remains a user-supplied research parameter.",
                 ],
             }, indent=2)+"\n", encoding="utf-8")
