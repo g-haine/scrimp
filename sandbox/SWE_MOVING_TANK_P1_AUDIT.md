@@ -1,0 +1,89 @@
+# P1 — Code audit: translating/yawing fluid + rigid tank
+
+**Date:** 2026-12-09  
+**Branch:** `research/sloshing-tank`  
+**Scope:** `sandbox/swe_moving_tank_scrimp.py` **only** (3,479 lines; 189,448 bytes, 58 top-level classes/functions).  
+**Qualified baseline:** SHA-256 `a25252fc67e55b3d85c71a8989ca85e363f3677f831e5bd91c1c5b16997fe011`; Git blob `ec108cb07f66c8df0dd6731ad3769135e3e81f7b`.  
+**Scope restriction:** fluid + translating/yawing rigid tank; **no beam discretization or beam coupling**. Research only; no changes to SCRIMP library, `master`, production examples or published sources.
+
+## Executive outcome
+
+The existing source **compiles and passes** `--self-test` in a solver-free environment. The exact qualified source SHA is reproduced by the uploaded `weak_moments_v055.zip` native report. Native direct/PFEM solves independently completed 20 accepted BDF steps each; no Newton failures. This is a **maintainability and regression-risk audit**, not a finding that the current physical model is invalid.
+
+**No physical or numerical source change is made by this audit.** Store old source/results as an immutable control before refactoring. Run Git on the **host checkout**; the Docker image mounted at `/work` is used for Python/GetFEM/PETSc and does not have Git.
+
+## Existing numerical fingerprint (native archived reference)
+
+| Check, `weak_moments_v055.zip` | Direct | Explicit PFEM |
+|---|---:|---:|
+| Saved states | 21 | 21 |
+| End time | 0.04 s | 0.04 s |
+| Max relative wall speed | 7.734e-17 m/s | 2.536e-17 m/s |
+| Max relative mass drift | 9.033e-16 | 9.033e-16 |
+| Max weak constant residual, BDF2 **after startup** | 2.7112e-10 N | 2.9298e-10 N |
+| Max weak linear residual, BDF2 **after startup** | 1.0513e-11 N m | 1.1441e-11 N m |
+| Max reconstructed Hamiltonian-power residual **after startup** | 3.4917e-9 W | 4.7232e-9 W |
+| Final accepted-state trapezoidal energy ledger | -1.0688466554e-3 J | -1.0688466518e-3 J |
+
+Other established parity observations: max FE area coefficient mismatch 2.22e-15, longitudinal coefficient mismatch 4.94e-12; max port dissipation-identity mismatch 1.39e-16 W. **Do not** mislabel the accepted-node candidate derivative as PETSc's actual BDF stage rate, or the end-face stress proxy as a complete physical wall reaction.
+
+## Source responsibility map
+
+| Existing functions / lines | Current responsibility | Audit interpretation |
+|---|---|---|
+| `Physics` (193–221), `full_energy_and_efforts` (258–358), `self_test` (361–437) | physical data, Hamiltonian, analytic controls | Keep numerical conventions as invariants |
+| `create_scrimp_system` (500–806; 307 lines) | GetFEM domain, all state/port/FE/brick definitions, wall constraints, initial conditions, PETSc scheme | **High refactor risk**; do last and in small mechanical extractions |
+| `sample_solution` (835–1018; 184 lines) | Iterate accepted native FE states, interpolate for visuals, compute FE-integrated quantities | Mixed responsibilities; protect FE-vs-sampled distinction |
+| `export_report` (1029–1240; 212 lines) | Derived ledgers, NPZ/CSV/JSON, 3 figures and console summary | Good candidate for pure post-processing and IO extraction |
+| `native_energy_and_walls` (1485–1699; 215 lines) | State replay, native wall traces, explicit port rates, two weak test moments and time-matched BDF efforts | **Highest scientific regression risk**, especially co-state/time alignment |
+| `evaluate_gate` (1766–1783) & `run_unified` (2355–2441) | Formal pass/fail criteria, two independent runs, reports, media | Separate formal acceptance gates from informational diagnostics |
+| `run_temporal_study` (2660–2707) | Run child processes using same source; collect three levels | Keep same-source orchestration and exact final-time alignment |
+| `analyze_existing_time_study` (2767–2894) & `analyze_existing_mechanical_exchange` (3081–3214) | Offline analyses of **existing** native results | No solver dependence; good tests of input/output contracts |
+| `unified_self_test` (3216–3397) & `main` (3400–3475) | Numerical regression checks, CLI | Must preserve users' exact CLI and file layouts |
+
+## Findings with severity and recommended treatment
+
+**F01 — High: new weak diagnostics are not formal pass/fail gates.**  
+`summarise_series()` (1702–1757) saves the two post-startup weak residual maxima and the BDF power candidate, and `run_unified()` prints them. However `evaluate_gate()` (1766–1783) tests field/scalar parity, mass, wall velocity/power, nonnegative dissipation, and port-identity parity, **not** weak residual magnitude or reconstructed power. Thus `PASS_PFEM_DIRECT_PARITY_AND_WALL_DIAGNOSTICS` does **not** mean every informational diagnostic passed an explicit threshold. The archived actual values were manually reviewed and are small. **Action:** document exact current semantics, design separate opt-in (or carefully qualified) weak/power gates, avoid silently changing the meaning of the existing PASS status during behavior-preserving P1.
+
+**F02 — High: stateful native diagnostic is fragile under extraction.**  
+`native_energy_and_walls()` (1485–1699) first replays each saved GetFEM state and captures its FE coefficients/efforts. Its local `volume()` integration helper is **declared inside that first iteration** and later reused by the second BDF-derivative loop (around lines 1515 and 1594). Python closure binding makes this currently work with the shared mutable `model`, but moving code between functions could change which GetFEM state is integrated. Earlier v0.4/v0.5 errors already established the danger of time-mismatched `e_h` and bare undefined coefficient references. **Action:** extract a clearly scoped native integration helper and keep explicit time-index/co-state identity checks; requalify natively after the extraction.
+
+**F03 — Medium: reporting and plotting are coupled.**  
+`export_report()` computes ledgers, serializes files, renders three Matplotlib plots and prints scientific interpretation. `generate_media()` (2329–2352) groups the entire PNG path into one `try` block, so one plot exception prevents later PNG generation while the numerical solve may still pass. **Action:** separate pure reductions, serialization, independent plots and the final human-readable summary, preserving output keys, units, filenames and order.
+
+**F04 — Medium: analytic self-tests are partly structural/fragile.**  
+`unified_self_test()` relies heavily on `assert` (not executed with Python `-O`) and inspects the AST/bytecode of `native_energy_and_walls` to enforce one specific source expression. The latter caught a real past typo, but a safe refactor can break it without changing behavior. **Action:** preserve the existing check until a more semantic test with a time-dependent FE mock or native golden output replaces it. Use explicit exceptions for essential runtime validation.
+
+**F05 — Medium: one optional legacy import violates the fully standalone claim.**  
+`sample_solution()` (around 853) imports `tank_weak_eh.NativeWeakEHProbe` when `--weak-eh-audit` is requested. Standard native PFEM/diagnostic paths are single-file; **the optional weak-effort path is not**. **Action:** either clearly document that exception indefinitely or integrate its tested implementation later, only with validation. Do not silently drop a CLI option.
+
+**F06 — Medium: error/report lifecycle deserves isolation.**  
+`run_unified()` and `run_temporal_study()` use `except BaseException` to write partial failure reports and catch interruption as well as ordinary exceptions. Outputs deliberately refuse destructive overwrite: this is a **good safety property to retain**. **Action:** ensure that failure status and traceback survive partial runs, consider distinguishing `KeyboardInterrupt` from genuine solver failure only after tests.
+
+**F07 — Low: stale commentary obscures scientific limits.**  
+The 170-line module docstring still says the new weak tests require native validation, describes the beam as a possible open implementation decision, and includes a version-by-version diagnostic history. `export_report()` still says spatial/temporal convergence is pending despite completed preliminary campaigns, and mentions a CN-only caveat for BDF outputs. **Action:** edit explanatory text in a separate documentation-only commit, retaining all caveats about *actual* PETSc stage power, complete wall forces, sampled depth minima, fixed-space convergence and the unimplemented beam.
+
+**F08 — Low: overlapping small adapters and styles.**  
+`real_scalar` wraps `scalar_real`, while `real_vec` wraps `real_vector` with a flattening contract. JSON/CSV/plotting imports and formatting are dispersed. **Action:** group related helpers without deleting interface aliases before usage/tests are mapped.
+
+## Non-regression contract for P1
+
+1. **Keep the same public CLI** (all existing options, defaults, alias flags, failure modes), output folder structure, numerical schemes and parameter presets. Keep `--overwrite` refusing destructive reuse.
+2. **Do not edit numerical GetFEM brick expressions or the PETSc solver settings** during initial cleanup. In particular preserve selective weighted mass `alpha_h*d_t(alpha_u)`, state-dependent coupled inertia, angular effort, exactly signed weak wall multipliers, PFEM DG1 `(f_r,e_r)`, and no separately added viscous normal boundary flux.
+3. **Preserve provenance:** every new run records its own `source.sha256`. That SHA will intentionally change when source documentation/refactors change; compare physical/diagnostic quantities against the pinned *baseline*, never require the new SHA to equal the old one.
+4. **Solver-free gate:** `python -m py_compile sandbox/swe_moving_tank_scrimp.py`; `python sandbox/swe_moving_tank_scrimp.py --self-test`; `--help`. These tests do **not** qualify GetFEM/PETSc.
+5. **Native gate after each functional extraction:** two independent serial BDF runs with `--compare-pfem --wall-audit --no-gifs --scheme bdf --mesh-size 0.1 --degree-h 2 --degree-u 2 --quadrature-order 9 --nu 0.001 --dt 0.002 --final-time 0.04`, **to a fresh output directory**. Require both successful initializers, all accepted steps, zero solver failures, existing direct/PFEM gates, and review the two weak tests/power/energy results against the reference data above.
+6. **Optional wider gate:** rerun the three-level time study only when changing time-study aggregation, time-series extraction, or numerical reconstruction. Keep native spatial and sampled visualization quantities distinctly labeled; do not infer a theorem from three refinement levels.
+7. **Only one research branch:** `research/sloshing-tank`. Keep Docker as an execution environment mounted at `/work`; use Git in the **host checkout**, not inside Docker. Keep logs/NPZ/PNG/GIF/HTML in ignored outputs, not Git.
+8. **No beam work:** exclude beam FE, coupled beam equations and any beam-related code paths from P1–P3.
+
+## Recommended sequence (small, reviewable commits)
+
+- **P1-A (first):** simplify obsolete comments/module docstring and factor pure formatting/output code (without touching GetFEM or the model); run solver-free tests.
+- **P1-B:** separate analytical reductions from `export_report()` and standardize media error isolation; compare saved-output schemas and figure lists, then native smoke.
+- **P1-C:** extract small state-snapshot/volume/quadrature helpers from `native_energy_and_walls()`, enforcing time-matching and weak-moment sign tests; perform the full native 20-step direct/PFEM comparison.
+- **P1-D (last):** reorganize `create_scrimp_system()` into explicit model/domain, states/FEM, bricks, boundary controls, initialization and TS-option blocks; no brick text/argument changes; repeat native qualification.
+- **P2/P3 later:** define demonstrable semi-discrete pH power identity for fluid+tank, then build a longer physical simulation and independent convergence evidence. **P4/P5 (beam) excluded.**
+
+**Status:** audit done; qualified Python source deliberately **unchanged**. This document specifies what P1 must preserve; it does not assert that a refactor or a new native run has already happened.

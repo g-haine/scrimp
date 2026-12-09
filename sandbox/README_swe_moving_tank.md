@@ -55,6 +55,12 @@ historical translation-only pilot and Git history. Its older README is
 [`README_sloshing_tank.md`](README_sloshing_tank.md). Do not combine the
 results of these different models or treat them as equivalent solvers.
 
+## P1 audit and regression contract
+
+The detailed source audit, concrete maintenance risks and staged refactoring
+criteria are in [`SWE_MOVING_TANK_P1_AUDIT.md`](SWE_MOVING_TANK_P1_AUDIT.md).
+The qualified script is intentionally unchanged at this stage.
+
 ## Next code step (P1)
 
 Audit and simplify the **single** canonical Python source, with no numerical
