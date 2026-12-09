@@ -824,3 +824,67 @@ observed gap (~0.00268) and an explicitly chosen shift (e.g.
 
 No GitHub Actions, no master/release changes, no physical result
 claimed. #43 remains open.
+
+## 9 December 2026 — integrated direct EPS nine synthetic native KKT cases PASS
+
+The user ran **the integrated**, opt-in direct Hermitian EPS
+`SCRIMP_DAE_RANK_SPECTRAL_ENGINE=eps` with
+`SCRIMP_DAE_RANK_EPS_SHIFT=0.1` on all three original differentiated
+KKT scenarios under MPI=1/2/4. Both source-only suites also passed:
+four new EPS engine tests and nineteen existing rank-reduction tests.
+
+All nine integrated synthetic KKT cases **passed**, including an
+invertible algebraic Jacobian (nullity zero) and two singular cases
+(nullity one and two). The reported `original_KKT_residual` values
+were:
+
+| Case | MPI=1 | MPI=2 | MPI=4 |
+|---|---:|---:|---:|
+| nullity 2 | 4.436705381e-16 | 7.516079375e-16 | 3.653648254e-16 |
+| regular/nullity 0 | 3.775166432e-16 | 3.775166432e-16 | 3.775166432e-16 |
+| nullity 1 | 4.215742109e-14 | 5.790271248e-13 | 1.243623248e-14 |
+
+All are comfortably below the original `1e-9` test threshold.
+The old test's printed label `PASS_ISSUE43_DISTRIBUTED_SLEPC`
+was misleading when EPS was selected; research-only commit
+`4b5b849` now labels passes by `ans.report['spectral_engine']`.
+This output-label fix does not affect the solver or numerical checks.
+
+### Mathematical policy
+
+For a square `Jaa` of rank `m-k`, reduction is based on the
+*zero* singular subspace, which is exactly the zero eigenspace
+of `H(Jaa)`. The direct EPS approach therefore targets the relevant
+mathematical subspace. **The SVD method is mathematically valid as
+well**; the observed loss of null modes is specific to the employed
+SLEPc `SVD.CYCLIC` conversion and convergence behavior, not to the
+SVD itself. For regular `Jaa`, `k=0` must also be accepted.
+
+Keeping `svd` as the experimental distributed default is
+**temporary during qualification**, not a permanent design choice.
+After full physical MPI=1 and subsequent MPI qualification (including
+native KKT, original nonlinear IFunction and negative cases), choose
+one generic EPS-based kernel method and remove redundant experimental
+SVD routing where it is genuinely obsolete. A manually selected
+spectral shift is a research probe requirement, not an acceptable
+permanent generic API; selection/conditioning must eventually be
+resolved without hardcoding the moving-tank `Jaa` nullity or
+its observed gap.
+
+### Next native physical gate: MPI=1 only
+
+Repeat the already-qualified serial reference's physical
+658-DOF inviscid moving-tank parameters using the experimental
+distributed EPS backend and a *temporary explicit diagnostic shift*
+`1e-4`, which lies below the previously observed first positive
+singular value `~2.68e-3`. Preserve the original
+`SCRIMP_DAE_RANK_RELATIVE_CUTOFF`, KKT/IFunction and BDF
+acceptance requirements. Save in a **fresh output directory**;
+after the run, use
+`python sandbox/swe_moving_tank_tests.py --check-output <OUT>`
+and inspect `report.json`, including
+`rank_reduced_distributed.hermitian_eps_attempts`,
+`hermitian_eps_eigenvalues`, `nullity_jaa`, reduced size,
+original KKT and nonlinear IFunction residuals. The physical run
+has **not yet been executed with EPS**; do not claim qualification
+until then. No master/release changes or GitHub Actions.
