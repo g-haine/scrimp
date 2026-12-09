@@ -112,3 +112,56 @@ The 170-line module docstring still says the new weak tests require native valid
 - **Native GetFEM/PETSc gate:** NOT YET RUN on P1-B. Before proceeding to stateful `native_energy_and_walls()` (P1-C), run the short 20-step BDF direct/PFEM comparison from this **new** source in a fresh Docker output directory and review the two weak tests, the reconstructed power, mass and wall residuals. Use `--no-gifs` for the qualification.
 
 **Status:** P1-A and P1-B solver-free regression PASS; native qualification of the refactored source pending. Beam work remains out of scope.
+
+## Native P1-B qualification and P1-C initial extraction (9 December 2026)
+
+### P1-B native result: confirmed, byte-for-byte
+
+The user's `p1b_qualification.zip` was compared with the
+`weak_moments_v055.zip` original native archive. Among 34 shared files,
+**31 are byte-for-byte identical**: both `fields.npz` data sets, CSV/JSON
+numerical outputs and diagnostics, all 14 PNGs, and `index.html`.
+The only differing shared files are `report.json` (source SHA and output
+directory) and the two SCRIMP logs (timestamps, wall-clock timings, paths).
+The old archive additionally has `console.log`; the new ZIP does not.
+No mathematical metric, FE trajectory, or scalar parity value changed.
+
+P1-B source SHA: `e3a73b98fad2d15a9f0f184de041646bf71994dacfd97df877fb46907813a796`.
+Both serial direct/PFEM initializers PASS, 20 accepted BDF steps each,
+0 rejected steps and 0 nonlinear solver failures. Post-startup maximum
+signed weak test residuals are 2.7112029288e-10 / 2.9297864135e-10 N
+and 1.0512923865e-11 / 1.1441292358e-11 N m (direct/PFEM);
+post-startup BDF power candidates and energy ledger values are
+identical to the previous native archive. This is native evidence
+for **P1-A plus P1-B**, limited to the tested serial reference.
+
+### P1-C first substep: FE snapshot and current-state volume helper
+
+- The accepted native snapshot is extracted as `native_fe_state_snapshot(model)`,
+  preserving variable lookup order, copying coefficients, and keeping
+  `e_h` and `e_u` tied to the same accepted-state index as the BDF rates.
+- `native_current_volume(getfem, integration_method, model, expression)`
+  now encapsulates the same `gf.asm('generic', im, 0, expression, 1, model)`
+  call. A local `volume()` binds to the *current mutable model*, and is
+  declared before both time loops: it no longer depends on running the first
+  loop to define the name used in the second.
+- **No GetFEM brick, expression, wall term, PETSc option, CLI, result key,
+  output schema, numerical quadrature or solver code is modified.**
+- AST diff: just `native_energy_and_walls` and `unified_self_test` among
+  pre-existing routines; two explicit small helpers added.
+- `py_compile`, `--self-test` and `--help` PASS.
+  New tests use a mutable GetFEM double to verify current-state integral
+  semantics and that stored FE/co-state snapshots do not alias live storage.
+- A separate solver-free differential test with a mock GetFEM model compares
+  **all row values exactly** for four time nodes: direct/PFEM x BDF/CN.
+  The historical `export_report` results replayed from both native
+  `fields.npz` sets are also **byte-identical**, including numerical data,
+  summaries and all three PNGs.
+- P1-C source SHA-256:
+  `042ece6c1217b3c5f36c9826c914a47c8acddebad2cf29538ad5286062740d5b`;
+  Git blob `fe2ff98d032cba59d18982a49fe6c4444f0c86e6`.
+
+**P1-C native status: PENDING.** The in-process GetFEM state and assembly
+must be tested inside the user's Docker with a new direct/PFEM BDF pilot.
+Do not declare P1-C native-qualified until it matches the P1-B numerical
+golden outputs. The mock-model test is only a structural safeguard.

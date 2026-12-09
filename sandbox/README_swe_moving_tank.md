@@ -96,6 +96,27 @@ fresh native GetFEM/PETSc solve.** Run the short paired native comparison
 before proceeding to P1-C. The older SHA-256 values remain pinned to their
 respective archived qualification evidence.
 
+## P1-B native-qualified; P1-C initial extraction pending native run (9 December 2026)
+
+The user-supplied `p1b_qualification.zip` reproduces the old
+`weak_moments_v055.zip` numerical output **byte-for-byte**:
+31 of 34 shared files, including all numerical arrays, metrics,
+wall-energy and weak-test diagnostics, figures and HTML, match exactly.
+The other files contain changed source SHA, output paths and run times.
+Thus P1-A and P1-B have completed native qualification on the serial
+20-step direct/PFEM reference.
+
+The branch now contains the first small **P1-C** extraction:
+`native_fe_state_snapshot()` copies accepted FE variables/efforts
+and `native_current_volume()` explicitly integrates the current GetFEM
+state; the physical formulas and output schema have not changed.
+Offline and mock-GetFEM differential regressions PASS, but P1-C
+still **requires a fresh native GetFEM/PETSc comparison** before any
+further restructuring of stateful routines.
+
+Current P1-C source SHA-256:
+`042ece6c1217b3c5f36c9826c914a47c8acddebad2cf29538ad5286062740d5b`.
+
 ## Next code step (P1)
 
 Audit and simplify the **single** canonical Python source, with no numerical

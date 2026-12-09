@@ -1457,6 +1457,33 @@ def saved_efforts_for_power(history, state_index):
     return eh, eu
 
 
+def native_fe_state_snapshot(model) -> dict[str, np.ndarray]:
+    """Copy the ACTUAL accepted GetFEM coefficients and co-states.
+
+    These arrays must be snapshotted at the same time and must not alias
+    mutable GetFEM state storage. The existing key order and lookup sequence
+    are intentionally preserved for native output equivalence.
+    """
+    return {
+        name: real_vec(model.variable(name), name).copy()
+        for name in ('alpha_h', 'alpha_u', 'P', 'D', 'Ptheta', 'theta',
+                     'e_h', 'e_u')
+    }
+
+
+def native_current_volume(getfem, integration_method, model, expression: str) -> float:
+    """Integrate on the model's CURRENT active time and FE state.
+
+    Do not cache the GetFEM result or any prior co-state here. The same
+    integrator is used both in the initial state sweep and after explicit
+    model.to_variables(...) replay for accepted-state BDF diagnostics.
+    """
+    return real_scalar(
+        getfem.asm('generic', integration_method, 0, expression, 1, model),
+        expression,
+    )
+
+
 def native_energy_and_walls(system, cfg, times, states, *, degree_h, degree_u, is_port, scheme="bdf"):
     """Collect GetFEM-integrated Hamiltonian and independently traced wall data."""
     import getfem as gf
@@ -1475,28 +1502,24 @@ def native_energy_and_walls(system, cfg, times, states, *, degree_h, degree_u, i
     ufem=system.ports['e_u'].get_fem() if 'e_u' in system.ports else qfem
     tarr=real_vec(times,'times')
     qs=[]; out=[]; history=[]
+
+    # The helper is defined BEFORE both passes. Its model is deliberately
+    # mutable: GetFEM must assemble against whichever accepted state was
+    # restored most recently (not against the final state of the first pass).
+    def volume(s):
+        return native_current_volume(gf, im, model, s)
+
     for t,z in zip(tarr,states):
         model.set_time(float(t)); model.to_variables(np.asarray(z).copy())
         acoef=real_vec(model.variable('alpha_h'),'alpha_h')
         qcoef=real_vec(model.variable('alpha_u'),'alpha_u')
         ehcoef=real_vec(model.variable('e_h'),'e_h')
         qs.append(qcoef.copy())
-        # Snapshot genuine FE and lumped coefficients *before* moving to the
-        # next saved native state.  A BDF reconstruction differentiates the
-        # coefficient trajectory, not its 121-point visualization samples.
-        history.append({
-            # Keep EACH saved Hamiltonian co-state alongside the dynamic
-            # coefficients.  In v0.4 a variable accidentally retained e_h
-            # from the FINAL saved state and contaminated power at earlier
-            # times by up to 5.36 W. Never use a loop-external e_h buffer.
-            name:real_vec(model.variable(name),name).copy()
-            for name in ('alpha_h','alpha_u','P','D','Ptheta','theta',
-                         'e_h','e_u')
-        })
+        # BDF diagnostics use real FE snapshots, NEVER plotting-grid samples.
+        # In particular, co-states are paired with rates at the SAME time.
+        history.append(native_fe_state_snapshot(model))
         V=real_scalar(model.variable('vt'),'V'); omega=real_scalar(model.variable('om'),'omega')
         theta=real_scalar(model.variable('theta'),'theta')
-        def volume(s):
-            return real_scalar(gf.asm('generic',im,0,s,1,model),s)
         # Same reduced physical Hamiltonian as the documented model: includes
         # both longitudinal and transverse absolute fluid velocities.
         kinlong=volume('alpha_h*alpha_u*alpha_u/(2*rho)')
@@ -3277,6 +3300,32 @@ def unified_self_test():
     print('[OK] Regression: native wall-gradient call uses indexed e_h, not undefined e')
     print('[OK] Trapezoidal work and exact quadratic BDF candidate derivative')
     print('[OK] Native FE pairing Gauss quadrature on polynomial products')
+    # The native volume operator is stateful by design, but must be
+    # assembled against the current GetFEM model state at EVERY call.
+    class _TestGetFEMModel:
+        def __init__(self):
+            self.values={name: np.array([float(i+1)]) for i, name in
+                         enumerate(('alpha_h','alpha_u','P','D','Ptheta',
+                                    'theta','e_h','e_u'))}
+            self.active=2.0
+        def variable(self, name):
+            return self.values[name]
+    class _TestGetFEM:
+        @staticmethod
+        def asm(mode, im, rank, expr, region, model):
+            assert (mode, im, rank, expr, region)==(
+                'generic','mock-im',0,'test-energy',1)
+            return np.array([model.active])
+    fake_model=_TestGetFEMModel()
+    snap=native_fe_state_snapshot(fake_model)
+    assert tuple(snap)==('alpha_h','alpha_u','P','D','Ptheta','theta',
+                         'e_h','e_u')
+    fake_model.values['e_h'][0]=99.0
+    assert snap['e_h'][0]==7.0, 'Co-state snapshot must not alias the live FE storage'
+    assert native_current_volume(_TestGetFEM,'mock-im',fake_model,'test-energy')==2.0
+    fake_model.active=3.0
+    assert native_current_volume(_TestGetFEM,'mock-im',fake_model,'test-energy')==3.0
+    print('[OK] Native FE state snapshots are copied; GetFEM volume sees the active state')
     # New spatial weak-moment quadrature: for x in [0,L], centred xi=x-L/2.
     # On a symmetric interval, int xi*(a + b*xi) dxi = b*L**3/12.
     # The quadratic coefficient product is obtained from the SAME GetFEM
