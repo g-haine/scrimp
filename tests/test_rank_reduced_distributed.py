@@ -27,7 +27,8 @@ for node in TREE.body:
                                                           '_small_singular_vectors',
                                                           '_orthonormalize_null_basis',
                                                           '_certify_null_bases',
-                                                          '_realify_null_basis'):
+                                                          '_realify_null_basis',
+                                                          '_certify_real_nullspaces'):
         exec(compile(ast.Module(body=[node],type_ignores=[]),str(SOURCE),'exec'),ENV)
 
 
@@ -323,6 +324,65 @@ class RankRules(unittest.TestCase):
         v=Vec([1.,1j,0.])
         with self.assertRaisesRegex(ValueError, 'dimension 2 incompatible'):
             ENV['_realify_null_basis']([v],'right',[])
+
+    def test_asymmetric_cyclic_raw_counts_certify_equal_real_nullspaces(self):
+        """Regression: MPI=4 reported left 2 / right 3 zero triplets."""
+        class Vec:
+            def __init__(self, values):
+                self.values = np.array(values, dtype=np.complex128)
+            def norm(self):
+                return float(np.linalg.norm(self.values))
+            def dot(self, other):
+                return np.dot(self.values, np.conjugate(other.values))
+            def copy(self):
+                return Vec(self.values.copy())
+            def getArray(self, readonly=False):
+                return self.values
+            def scale(self, factor):
+                self.values *= factor
+            def axpy(self, factor, other):
+                self.values += factor * other.values
+            def destroy(self):
+                pass
+
+        class Matrix:
+            def __init__(self):
+                self.values = np.diag([2., 3., 0., 0.])
+            def createVecLeft(self):
+                return Vec([0., 0., 0., 0.])
+            def createVecRight(self):
+                return Vec([0., 0., 0., 0.])
+            def mult(self, x, y):
+                y.values[:] = self.values @ x.values
+            def multTranspose(self, x, y):
+                y.values[:] = self.values.T @ x.values
+
+        e2 = Vec([0., 0., 1., 0.])
+        e3 = Vec([0., 0., 0., 1.])
+        # Two independent zero modes on the left, three raw on the
+        # right, but the third right mode is a CYCLIC duplicate.
+        left = [e2.copy(), e3.copy(), Vec([1., 0., 0., 0.])]
+        right = [e2.copy(), e3.copy(), Vec([0., 0., 1., 1.]),
+                 Vec([1., 0., 0., 0.])]
+        w,v,l_diag,r_diag,defects = ENV['_certify_real_nullspaces'](
+            Matrix(), [0., 0., 0., 2.], [0., 0., 2.],
+            right, left, np.sqrt(13.), 1e-10, 8, [])
+        self.assertEqual(len(w), 2)
+        self.assertEqual(len(v), 2)
+        self.assertEqual(l_diag['raw_cyclic_zero_triplets'], 2)
+        self.assertEqual(r_diag['raw_cyclic_zero_triplets'], 3)
+        self.assertEqual(r_diag['cyclic_zero_triplets_overcount'], 1)
+        self.assertLess(max(defects), 1e-12)
+
+        # A true independent left/right rank mismatch must still fail.
+        with self.assertRaisesRegex(ValueError,
+                                    'Independent real left/right kernel dimensions differ'):
+            ENV['_certify_real_nullspaces'](
+                Matrix(), [0., 0., 2.], [0., 2.],
+                [e2.copy(), e3.copy(), Vec([1., 0., 0., 0.])],
+                [e2.copy(), Vec([1., 0., 0., 0.])],
+                np.sqrt(13.), 1e-10, 8, [])
+
 
     def test_native_mpi1_reported_three_cyclic_modes_have_real_nullity_two(self):
         """Reproduce observed MPI=1 Gram numbers: 3 modes span 2D only."""
