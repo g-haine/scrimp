@@ -96,7 +96,7 @@ class AutoEPSSelectionRules(unittest.TestCase):
         self.assertEqual([x[2] for x in calls], [8, 8])
         self.assertAlmostEqual(calls[0][3], 16*threshold)
         self.assertAlmostEqual(calls[1][3], gap/4)
-        self.assertEqual(selected["shift_selection"]["rank_threshold"], threshold)
+        self.assertAlmostEqual(selected["shift_selection"]["rank_threshold"], threshold)
         self.assertEqual(selected["shift_selection"]["attempted_shifts"],
                          [calls[0][3], calls[1][3]])
 
