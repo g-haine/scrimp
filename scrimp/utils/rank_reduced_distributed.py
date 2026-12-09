@@ -485,18 +485,35 @@ def _distributed_rates(mdd, jad, aa, w, v, reduced_solution,
     keep.append(product)
     jad.mult(xdot,product)
     rhs.axpy(-1.,product)
+    # Diagnostic of an *approximately* null reaction correction. The
+    # native DAE updates z_a by V*eta after solving the reduced KKT.
+    # Its linearized algebraic leakage is Jaa*(V*eta), not generally zero
+    # in finite precision. Compute with the ORIGINAL distributed Jaa,
+    # before the caller checks the full nonlinear IFunction.
+    reaction_leak=aa.createVecLeft()
+    try:
+        aa.mult(reactions,reaction_leak)
+        reaction_leak_l2=float(reaction_leak.norm())
+    finally:
+        reaction_leak.destroy()
     projected=max((abs(_real_scalar(basis.dot(rhs),"algebraic solvability"))
                    for basis in w),default=0.)
     if projected > 1e-9*max(1.,float(rhs.norm())):
         raise UnsupportedDistributedRankReduction(
             f"Differentiated algebraic RHS incompatible with left nullspace: {projected:.6g}")
-    rate_report={"backend":rate_method}
+    rate_report={
+        "backend":rate_method,
+        "reaction_jaa_leakage_l2":reaction_leak_l2,
+        "reaction_coefficient_l2":float(np.linalg.norm(eta)),
+        "reaction_correction_l2":float(reactions.norm()),
+    }
     if rate_method == "bordered_mumps":
         from scrimp.utils.rank_reduced_algebraic_bordered import (
             reconstruct_bordered_algebraic_rate,
         )
-        adot,rate_report=reconstruct_bordered_algebraic_rate(
+        adot,bordered_report=reconstruct_bordered_algebraic_rate(
             aa,rhs,w,v,keep)
+        rate_report.update(bordered_report)
         rate_error=rate_report["original_algebraic_residual_l2"]
     elif rate_method == "lsqr":
         adot=aa.createVecRight()
@@ -668,6 +685,16 @@ def solve_native_distributed_reduced(PETSc_module, mass, jac, algebraic,
         result,rate_error,projected,eta,rate_report=_distributed_rates(
             mdd,jad,aa,w,v,solution,b_alg,augmented_rhs,d,a,keep,
             rate_method=rate_method)
+        if spectral_engine == "eps" and jac.getComm().getRank() == 0:
+            print(
+                "ISSUE43_EPS_REACTION "
+                f"eta_l2={rate_report['reaction_coefficient_l2']:.9g} "
+                f"correction_l2={rate_report['reaction_correction_l2']:.9g} "
+                f"original_Jaa_correction_l2="
+                f"{rate_report['reaction_jaa_leakage_l2']:.9g} "
+                f"algebraic_rate_residual_l2={rate_error:.9g}",
+                flush=True,
+            )
         # Complete original unreduced residual is mandatory, including
         # the algebraic differentiated block, even though its KKT is singular.
         # Reuse the caller's original KKT constructor (native distributed AIJ)
