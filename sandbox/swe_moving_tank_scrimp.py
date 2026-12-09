@@ -560,45 +560,12 @@ def register_tank_states_ports(sys, *, S, degree_h: int, degree_u: int, viscosit
         sys.add_FEM(S.FEM("Viscous dissipation", degree_u - 1, "DG"))
 
 
-def create_scrimp_system(cfg: Physics, *, mesh_size: float, final_time: float,
-                         dt: float, equilibrium: bool, output: Path,
-                         scheme: str = "cn", algebraic_init: bool = True,
-                         degree_h: int = 2, degree_u: int = 1,
-                         quadrature_order: int = 5,
-                         viscosity_form: str = "direct"):
-    """Assemble all six pH states, plus two global algebraic speeds.
+def register_tank_gf_macros(sys, cfg: Physics) -> None:
+    """Define the original time-dependent and physical GetFEM macros.
 
-    Notation is deliberately close to the attached PDF:
-        alpha_h = b*h
-        alpha_u = rho*(u + V*cos(theta))
-        P, D, Ptheta, theta = lumped canonical variables
-        vt=V, om=omega = auxiliary algebraic (NOT extra ODEs)
-
-    The two wall multipliers enforce the relative velocity u=0.
+    Macros are registered AFTER the six state/port declarations and BEFORE
+    all model bricks. Preserve the existing iteration and insertion order.
     """
-    import scrimp as S
-    import getfem as gf
-    from mpi4py import MPI
-
-    cfg.validate()
-    if viscosity_form not in ("direct", "pfem"):
-        raise ValueError("viscosity_form must be direct or pfem")
-    validate_fe_degrees(degree_h, degree_u)
-    validate_quadrature_order(quadrature_order)
-    if any(v <= 0 or not np.isfinite(v) for v in (mesh_size, final_time, dt)):
-        raise ValueError("Mesh size, final time and step must be positive")
-    # Validate selection BEFORE touching GetFEM or PETSc internals.
-    integrator = petsc_integrator_options(scheme)
-
-    gf.util_trace_level(0)
-    sys = S.DPHS("real")
-    sys.set_output_name("rotating_swe_tank", output_dir=str(output))
-    set_tank_domain(sys, S=S, gf=gf, cfg=cfg, mesh_size=mesh_size,
-                    quadrature_order=quadrature_order)
-
-    register_tank_states_ports(sys, S=S, degree_h=degree_h,
-                               degree_u=degree_u, viscosity_form=viscosity_form)
-
     # GWFL/GF macros. GetFEM's X(1) is the physical coordinate in
     # [0,L]; xi is centred, exactly as in the PDF [-L/2,L/2].
     parameters = {
@@ -614,6 +581,14 @@ def create_scrimp_system(cfg: Physics, *, mesh_size: float, final_time: float,
     sys.gf_model.add_macro("force", f"{cfg.force_amplitude}*sin(2*pi*t)")
     sys.gf_model.add_macro("torque", f"{cfg.torque_amplitude}*sin(2*pi*t)")
 
+
+def register_tank_ph_bricks(sys, *, S, viscosity_form: str) -> None:
+    """Assemble the original fluid/tank pH, resistive and wall bricks.
+
+    The bricks are created and added in the same order as in the qualified
+    implementation. No expression, sign, region, dt_variables, or option
+    is rewritten. Wall U controls are imposed only after registration.
+    """
     # Each dynamic equation uses the convention adopted by SCRIMP:
     # a 'flow' brick is the time derivative on the LEFT, while an
     # 'effort' brick enters the RIGHT-HAND SIDE.
@@ -741,6 +716,49 @@ def create_scrimp_system(cfg: Physics, *, mesh_size: float, final_time: float,
         sys.add_brick(brick)
     for side in ("L", "R"):
         sys.set_control("Closed wall " + side, "0.")
+
+
+def create_scrimp_system(cfg: Physics, *, mesh_size: float, final_time: float,
+                         dt: float, equilibrium: bool, output: Path,
+                         scheme: str = "cn", algebraic_init: bool = True,
+                         degree_h: int = 2, degree_u: int = 1,
+                         quadrature_order: int = 5,
+                         viscosity_form: str = "direct"):
+    """Assemble all six pH states, plus two global algebraic speeds.
+
+    Notation is deliberately close to the attached PDF:
+        alpha_h = b*h
+        alpha_u = rho*(u + V*cos(theta))
+        P, D, Ptheta, theta = lumped canonical variables
+        vt=V, om=omega = auxiliary algebraic (NOT extra ODEs)
+
+    The two wall multipliers enforce the relative velocity u=0.
+    """
+    import scrimp as S
+    import getfem as gf
+    from mpi4py import MPI
+
+    cfg.validate()
+    if viscosity_form not in ("direct", "pfem"):
+        raise ValueError("viscosity_form must be direct or pfem")
+    validate_fe_degrees(degree_h, degree_u)
+    validate_quadrature_order(quadrature_order)
+    if any(v <= 0 or not np.isfinite(v) for v in (mesh_size, final_time, dt)):
+        raise ValueError("Mesh size, final time and step must be positive")
+    # Validate selection BEFORE touching GetFEM or PETSc internals.
+    integrator = petsc_integrator_options(scheme)
+
+    gf.util_trace_level(0)
+    sys = S.DPHS("real")
+    sys.set_output_name("rotating_swe_tank", output_dir=str(output))
+    set_tank_domain(sys, S=S, gf=gf, cfg=cfg, mesh_size=mesh_size,
+                    quadrature_order=quadrature_order)
+
+    register_tank_states_ports(sys, S=S, degree_h=degree_h,
+                               degree_u=degree_u, viscosity_form=viscosity_form)
+
+    register_tank_gf_macros(sys, cfg)
+    register_tank_ph_bricks(sys, S=S, viscosity_form=viscosity_form)
 
     set_tank_initial_conditions(sys, cfg, equilibrium)
 

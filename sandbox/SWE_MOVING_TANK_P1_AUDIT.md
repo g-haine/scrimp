@@ -451,3 +451,70 @@ GetFEM brick registration into P1-D3.
 **Research scope:** only translating/yawing fluid plus rigid tank.
 No beam discretization/coupling, no SCRIMP production changes and
 no GitHub Actions needed.
+
+## P1-D2 native gate PASS; P1-D3 macros and pH bricks extraction (9 December 2026)
+
+### P1-D2 — native numerical equality
+
+The user supplied `p1d2_qualification.zip` from source
+SHA-256 `e560ac7135ce5aa22e717d9bbfa225ab20d05573da3cb646cf222760f85277ce`.
+Compared with `p1d1_qualification.zip`, the archives contain 34
+relative files each; **31 are byte-for-byte identical**. Both native
+`fields.npz` data sets, all numerical CSV/JSON, the GetFEM weak and
+power diagnostics, all 14 PNGs and HTML match exactly.
+The only differing files are `direct/log/scrimp.log`,
+`pfem/log/scrimp.log` (runtime timestamps/paths) and
+`report.json`, with exactly two changed fields:
+`source.sha256` and `configuration.output_dir`.
+Both formulations complete 20 accepted BDF steps, 0 rejections,
+0 Newton failures (60/68 nonlinear/linear iterations for direct;
+59/64 for PFEM). The native post-startup constant weak residual maxima
+remain 2.7112029288e-10 / 2.9297864135e-10 N and the linear maxima
+1.0512923865e-11 / 1.1441292358e-11 N m (direct/PFEM).
+
+**P1-D2 native PASS**, qualified for this serial fixed 20-step reference.
+
+### P1-D3 — exact source-block move of macros and all pH bricks
+
+The only remaining `create_scrimp_system()` assembly responsibilities
+have been separated into **two same-file functions**:
+
+- `register_tank_gf_macros(sys,cfg)`: the unchanged 15-line original
+  macro block including physical parameters, coordinate and moving
+  velocities, and the prescribed time-dependent force/torque.
+- `register_tank_ph_bricks(sys,S,viscosity_form)`: the unchanged 128-line
+  block holding all dynamic masses (including selective nonlinear
+  `dt_variables=("alpha_u",)`), skew fluid interconnection,
+  the **exclusive** direct/PFEM resistive choice, canonical mechanical
+  interconnection, Hamiltonian efforts, global 2×2 inertia constraints,
+  three wall bricks per end, ordered registration and prescribed U=0.
+
+The original `create_scrimp_system()` now calls the two helpers in their
+original locations. The single-file Python structure remains the same.
+**No expression, sign, region, brick name, registration order, solver
+parameter, state, FE degree, control, physics constant, model equation,
+or output key was altered.**
+
+**Solver-free evidence** (not a native SCRIMP solve):
+
+- Exact P1-D3 source SHA-256:
+  `d51ca9a09e4abe9196e9169b0c471a923d87afebe5232031cb5f2659520cd041`.
+  Git blob `3906f4de8213f6cb07e5f5d5a70e2301f679778b`.
+- `py_compile` and the complete `--self-test` PASS.
+  `--help` matches P1-D2 after normalizing the script basename.
+- All existing function/class ASTs except `create_scrimp_system()`
+  are identical; precisely two pure extraction helpers were added.
+- Complete SCRIMP/GetFEM model-construction mock event trace is
+  **exactly identical in 128 scenarios** (viscosity direct/PFEM,
+  CG2/CG2 or CG2/CG1, 1D Gauss 5/9, equilibrium on/off,
+  BDF/CN, algebraic/pseudo initializer and MPI ranks 1/2). The
+  differential trace covers macros, every brick type/expression,
+  brick registration order, wall controls, initial conditions, and
+  PETSc parameters.
+
+**P1-D3 native gate: PENDING**. Run the fixed 20-step direct/PFEM BDF
+reference from the newly published file in a fresh directory, then
+compare the 34 outputs against `p1d2_qualification.zip`.
+P1 cannot be declared completely native-qualified until this comparison
+passes. This work concerns **fluid + translating/yawing rigid tank only**:
+P4/P5 (beam FE and beam coupling) remain out of scope.
