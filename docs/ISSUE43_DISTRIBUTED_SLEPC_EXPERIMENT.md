@@ -15,7 +15,12 @@
 > **No physical or numerical result changes due to this renaming.**
 
 **Branch**: `research/sloshing-tank` only. **Release/master**: untouched.
-**Status (9 Dec 2026)**: native synthetic PETSc/SLEPc/MUMPS MPI 1/2/4 PASS; **658-DOF physical tank MPI qualification pending**.
+**Status (9 Dec 2026)**: synthetic PETSc/SLEPc/MUMPS MPI1/2/4
+PASS; the full physical 258-DOF **explicit resistive-port realization**
+within PFEM passed MPI1/2/4 FE-state parity; direct and resistive-port
+viscous weak representations passed the joint MPI1 native FE/wall
+parity and BDF2 refined-startup tests. Generic initializer integration
+in `master` remains deferred at the user's request.
 The independently qualified serial reference remains available via
 `SCRIMP_DAE_RANK_REDUCED_REFERENCE=1`; the old sparse KKT is still the default.
 
