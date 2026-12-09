@@ -8,11 +8,16 @@ successful serial physical case:
     mpiexec -n 1|2|4 python -u sandbox/probe_issue43_physical_mpi.py \
       --output-root sandbox/outputs/swe_moving_tank/issue43_eps_mpi2_smoke
 
-The SAME untouched physical model, degree, viscosity and BDF integrator
-are used as in the serial accepted run. Only the output folders are
-rank-local, to avoid the main research driver's shared CSV/JSON/NPZ
-writers racing under MPI. This is a SOLVER/DAE smoke, not a complete
-MPI-qualified physical result or saved-field parity comparison.
+The SAME untouched physical model, degree, viscosity form and BDF
+integrator are used as in the serial accepted run; CLI options select
+either the earlier inviscid direct smoke or the qualified viscous PFEM
+configuration. Each rank has its own output folder, avoiding the main
+research driver's shared CSV/JSON/NPZ writers racing under MPI.
+The existing tank driver exports full FE states once from rank zero;
+the probe compares them with an independently qualified serial
+native_states.npz of the SAME viscosity formulation. This is an
+original-DAE/BDF and full-FE coefficient parity gate, not a separate
+physical mass/energy/wall integral audit.
 """
 import argparse
 import hashlib
@@ -78,8 +83,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-root", type=Path, required=True)
     parser.add_argument("--reference-state-file", type=Path,
-                        help="Previously saved MPI=1 native_states.npz")
+                        help="Previously qualified MPI=1 native_states.npz "
+                             "of the SAME viscosity formulation")
+    parser.add_argument("--viscosity-form", choices=("direct", "pfem"),
+                        default="direct")
+    parser.add_argument("--nu", type=float, default=0.0)
+    parser.add_argument("--mesh-size", type=float, default=0.025)
+    parser.add_argument("--dt", type=float, default=0.0005)
+    parser.add_argument("--final-time", type=float, default=0.002)
     args = parser.parse_args()
+    if (not all(np.isfinite(x) for x in
+                (args.nu, args.mesh_size, args.dt, args.final_time))
+            or args.nu < 0 or args.mesh_size <= 0
+            or args.dt <= 0 or args.final_time <= 0):
+        parser.error("nu must be nonnegative and mesh/dt/final-time positive")
     comm = MPI.COMM_WORLD
     rank, size = comm.rank, comm.size
     root = args.output_root.resolve()
@@ -95,12 +112,12 @@ def main():
     output = root / f"rank_{rank:03d}"
     output.mkdir(exist_ok=False)
 
-    cfg = Physics(nu=0.0)
+    cfg = Physics(nu=args.nu)
     model = create_scrimp_system(
-        cfg, mesh_size=0.025, final_time=0.002, dt=0.0005,
-        equilibrium=False, output=output, scheme="bdf",
+        cfg, mesh_size=args.mesh_size, final_time=args.final_time,
+        dt=args.dt, equilibrium=False, output=output, scheme="bdf",
         algebraic_init=True, degree_h=2, degree_u=2,
-        quadrature_order=9, viscosity_form="direct")
+        quadrature_order=9, viscosity_form=args.viscosity_form)
     model.solve()
 
     init = getattr(model, "initialization_report", None)
@@ -113,10 +130,24 @@ def main():
             "Wrong spectral engine")
     require(init, reduced.get("algebraic_rate_solver") == "bordered_mumps",
             "Wrong algebraic reconstruction engine")
-    require(init, reduced.get("nullity_jaa") == 2,
+    # This original moving-tank model has two hidden constraints in
+    # both tested formulations; the resistive PFEM port adds *regular*
+    # algebraic equations, not additional hidden constraints. Avoid
+    # hardcoded total FE/DAE sizes so mesh and formulation may vary.
+    expected_nullity = 2
+    dofs = int(init["dofs"])
+    algebraic_dofs = int(init["algebraic_dofs"])
+    differential_dofs = int(init["differential_dofs"])
+    require(init, dofs == algebraic_dofs + differential_dofs,
+            "Original physical differential/algebraic DOF partition inconsistent")
+    require(init, reduced.get("nullity_jaa") == expected_nullity,
             "Physical hidden-constraint dimension differs from serial oracle")
-    require(init, reduced.get("reduced_size") == 328,
-            "Physical reduced KKT dimension differs from serial oracle")
+    require(init, reduced.get("reduced_size") == differential_dofs + expected_nullity,
+            "Physical reduced KKT dimension differs from original DAE layout")
+    if args.viscosity_form == "pfem":
+        require(init,
+                reduced.get("nullspace_polishing", {}).get("enabled") is True,
+                "PFEM viscosity test must certify opt-in nullspace polishing")
     require(init, int(getattr(model, "last_ts_converged_reason", 0)) > 0,
             "Native PETSc BDF TS did not converge")
 
@@ -137,7 +168,8 @@ def main():
     t = np.asarray(model.solution["t"], dtype=float).reshape(-1)
     if (t.size < 2 or not np.all(np.isfinite(t))
             or not np.all(np.diff(t) > 0.)
-            or not np.isclose(t[-1], 0.002, rtol=0., atol=1e-10)):
+            or not np.isclose(t[-1], args.final_time,
+                               rtol=0., atol=1e-10)):
         raise RuntimeError(f"PETSc accepted time history invalid on rank {rank}: {t}")
 
     # SCRIMP's in-memory trajectory backend retains the full GetFEM
@@ -146,7 +178,7 @@ def main():
     states = np.stack(
         [np.asarray(z, dtype=np.float64).reshape(-1)
          for z in model.solution["z"]], axis=0)
-    if (states.shape != (t.size, 658)
+    if (states.shape != (t.size, dofs)
             or not np.isfinite(states).all()):
         raise RuntimeError(
             f"Physical MPI accepted FE states invalid on rank {rank}: "
@@ -193,7 +225,10 @@ def main():
                     "MPI ranks do not agree on the accepted BDF time grid")
         print(
             f"PASS_ISSUE43_PHYSICAL_MPI_SOLVER mpi={size} "
-            f"dofs=658 algebraic=332 nullity=2 reduced=328 "
+            f"formulation={args.viscosity_form} nu={args.nu:.9g} "
+            f"dofs={dofs} algebraic={algebraic_dofs} "
+            f"nullity={expected_nullity} "
+            f"reduced={differential_dofs + expected_nullity} "
             f"states={expected.size} final_time={expected[-1]:.9g} "
             f"max_initial_full={max(x['init_full'] for x in evidence):.9g} "
             f"max_initial_tangency={max(x['init_tangency'] for x in evidence):.9g} "
@@ -225,6 +260,17 @@ def main():
                     if args.reference_state_file is not None
                     else "PASS_SOLVER_AND_MPI_FE_CONSISTENCY"),
                 "mpi_ranks":size,
+                "physical_configuration":{
+                    "viscosity_form":args.viscosity_form,
+                    "nu":args.nu,
+                    "mesh_size":args.mesh_size,
+                    "dt":args.dt,
+                    "final_time":args.final_time,
+                    "degree_h":2,"degree_u":2,"quadrature_order":9,
+                },
+                "dofs":dofs,
+                "algebraic_dofs":algebraic_dofs,
+                "reduced_kkt_size":differential_dofs + expected_nullity,
                 "reference_state_file":(
                     str(args.reference_state_file)
                     if args.reference_state_file is not None else None),
@@ -233,7 +279,7 @@ def main():
                 "ranks":evidence,
                 "caveats":[
                     "Physical field, mass, energy and wall diagnostics not re-evaluated in MPI.",
-                    "Direct run only: PFEM resistive port not yet MPI qualified.",
+                    "This does not independently re-evaluate the PFEM port power identity under MPI.",
                     "The numeric EPS shift remains a user-supplied research parameter.",
                 ],
             }, indent=2)+"\n", encoding="utf-8")
