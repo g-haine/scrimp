@@ -1,0 +1,368 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Offline and archived-result regression tests for the SCRIMP fluid/tank pilot.
+
+This file does not run PETSc. Use --self-test for analytical and structural
+checks and --check-output PATH to validate a previously saved native run.
+"""
+from __future__ import annotations
+import argparse
+import csv
+import hashlib
+import json
+from pathlib import Path
+import numpy as np
+from swe_moving_tank_scrimp import *  # Shared physical and native-diagnostic functions
+from swe_moving_tank_media import *  # Historical presentational regression fixtures
+
+def self_test() -> None:
+    """Pure NumPy checks: mass matrix, Hamiltonian gradient and parabola.
+
+    These tests do NOT claim that the GetFEM/PETSc solver has passed.
+    """
+    cfg = Physics()
+    cfg.validate()
+    xi = np.linspace(-cfg.length / 2, cfg.length / 2, 801)
+    h_equil = physical_section(xi, cfg, equilibrium=True)
+    assert np.min(h_equil) > 0
+
+    # Test 1 -- The centrifugal equilibrium is a parabola and has no
+    # tangential pressure gradient (for V=0, u=0 and constant omega).
+    area = cfg.width * h_equil
+    P, Ptheta = initial_global_momenta(xi, cfg, h_equil)
+    zero = np.zeros_like(xi)
+    eq = full_energy_and_efforts(xi, area, zero, P, Ptheta, 0.0, cfg)
+    defect = np.ptp(eq["e_h"])
+    assert defect < 3e-11, defect
+    assert abs(eq["omega"] - cfg.initial_spin) < 1e-12
+    assert np.max(np.abs(eq["e_u"])) < 1e-12
+    print("[OK] Centrifugal parabola: e_h spatially constant; rotation retained")
+
+    # Test 2 -- Nontrivial asymmetric height and nonzero theta,
+    # V and omega: two-by-two inertia and momenta must be exact.
+    area = cfg.width * (1.3 + .08 * np.sin(2.2 * xi) + .05 * xi)
+    q = .13 + .10 * np.cos(1.7 * xi)
+    p, ptheta, theta = .33, .71, .31
+    res = full_energy_and_efforts(xi, area, q, p, ptheta, theta, cfg)
+    assert abs(res["P_check"] - p) < 1e-12
+    assert abs(res["Ptheta_check"] - ptheta) < 1e-12
+    assert res["D_visc"] >= 0
+    print("[OK] Total linear and angular momenta: full coupled inertia")
+
+    # Test 3 -- Explicit finite differences of the reduced Hamiltonian.
+    # In the weighted pairing, dH/dq=area*e_u (rather than e_u alone).
+    def H(a: np.ndarray, z: np.ndarray, pp: float, pj: float, angle: float) -> float:
+        return full_energy_and_efforts(xi, a, z, pp, pj, angle, cfg)["H"]
+
+    rng = np.random.default_rng(20261207)
+    da = rng.standard_normal(xi.size) * 0.07
+    dq = rng.standard_normal(xi.size) * 0.04
+    dP, dJ, dt = .1, -.17, .05
+    analytic = (integrate(xi, res["e_h"] * da + area * res["e_u"] * dq)
+                + res["V"] * dP + res["omega"] * dJ
+                + res["e_theta"] * dt)
+
+    # IMPORTANT NUMERICAL DETAIL:
+    # With real water (rho=1000), the full energy is about 1.7e4 J,
+    # whereas the directional derivative is only about 1 J.
+    # Using eps=2e-6 subtracts two nearly equal ~1.7e4-J values;
+    # floating-point cancellation alone can produce ~1e-6 error in
+    # the computed derivative.  That is NOT an error in the gradient.
+    #
+    # Use two larger *central* difference steps.  Their O(eps**2)
+    # truncation error is small here, while cancellation is much lower.
+    # Checking TWO step sizes is intentional: we do not merely relax
+    # the derivative tolerance until a numerical mistake is hidden.
+    max_rel = 0.0
+    for eps in (1e-3, 2e-3):
+        Hplus = H(area + eps * da, q + eps * dq,
+                  p + eps * dP, ptheta + eps * dJ, theta + eps * dt)
+        Hminus = H(area - eps * da, q - eps * dq,
+                   p - eps * dP, ptheta - eps * dJ, theta - eps * dt)
+        finite_diff = (Hplus - Hminus) / (2 * eps)
+        rel = abs(finite_diff - analytic) / max(1.0, abs(finite_diff))
+        assert rel < 2e-8, (eps, rel, finite_diff, analytic)
+        max_rel = max(max_rel, rel)
+    print("[OK] Hamiltonian gradient at two central-difference steps: "
+          f"maximum relative error {max_rel:.2e}")
+
+    # Test 4 -- The static parabola has the required geometric curvature.
+    curvature = np.polyfit(xi, h_equil, 2)[0]
+    expected = cfg.initial_spin**2 / (2 * cfg.gravity)
+    assert abs(curvature - expected) < 1e-12
+    print("[OK] Free surface curvature: omega^2/(2 g)")
+    print("PASS_OFFLINE_ROTATING_TANK_ANALYTIC_TESTS")
+
+
+def unified_self_test():
+    """Self-contained, no SCRIMP/PETSc/GetFEM runtime required.
+
+    Tests generic algebra and the important scientific sign conventions.
+    They do NOT claim a native solver run has succeeded.
+    """
+    self_test()  # Original analytic reduced-Hamiltonian and parabola tests.
+    cfg=Physics();cfg.validate()
+    assert AIRCRAFT_CANDIDATE['nu']<cfg.nu
+    aircraft=Physics(**AIRCRAFT_CANDIDATE);aircraft.validate()
+    assert abs(aircraft.length*aircraft.width*aircraft.mean_depth*aircraft.rho-640)<1e-12
+    x=np.linspace(-1.,1.,801);h=1.5+0.1*x
+    f=3*x**2-0.1; e=4*cfg.rho*cfg.nu*h*f
+    diss=np.trapezoid(e*f,x)
+    assert diss>=0 and np.isclose(diss,np.trapezoid(4*cfg.rho*cfg.nu*h*f**2,x))
+    assert np.isclose(np.trapezoid(e*f,x)+np.trapezoid(-e*f,x),0,atol=1e-12)
+    assert np.allclose(trap_cumulative(np.array([0.,.5,1.]),np.array([1.,2.,3.])),[0.,.75,2.])
+    t=np.arange(5.)*.1;q=np.array([ti**2 for ti in t])
+    assert np.isclose(bdf2_first_derivative(q,t,2),2*t[2],atol=1e-12)
+    assert np.isclose(bdf2_first_derivative(q,t,4),2*t[4],atol=1e-12)
+    print('[OK] Nonnegative dissipative constitutive law and signed exchange')
+    print('[OK] Actual-aircraft proposed parameter validation; 640-kg nominal fill')
+    # Native FE product quadrature is independently tested on polynomial
+    # factors using the same API as GetFEM's compute_interpolate_on.
+    class _PolynomialGF:
+        @staticmethod
+        def compute_interpolate_on(fem,coeff,pts):
+            return np.polynomial.polynomial.polyval(pts[0],np.asarray(coeff))
+    polyquad=integrated_fe_product(_PolynomialGF(),
+        ((object(),[0,0,1]),(object(),[0,0,1])),[0,.25,.7,1.],nquad=8)
+    assert np.isclose(polyquad,0.2,rtol=0,atol=2e-15),polyquad
+    # The algebraic energy gradient must use the section-weighted pairing;
+    # this synthetic integral checks the degree-6 product explicitly.
+    alpha_q_rate=integrated_fe_product(_PolynomialGF(),
+        ((object(),[1,2]),(object(),[0,1]),(object(),[1,0,1])),
+        [0,.5,1.],nquad=8)
+    # (1+2x)*x*(1+x^2)=x+2x^2+x^3+2x^4.
+    assert np.isclose(alpha_q_rate,.5+2/3+1/4+2/5,atol=2e-15)
+    # Regression against the actual v0.4 diagnostic defect: the current
+    # effort must be selected by the SAME time index as the BDF rate,
+    # never inherited from the final iteration of the state-export loop.
+    fake_history=[{'e_h':np.array([1.,2.]),'e_u':np.array([4.])},
+                  {'e_h':np.array([7.,8.]),'e_u':np.array([5.])},
+                  {'e_h':np.array([11.,12.]),'e_u':np.array([6.])}]
+    eh1,eu1=saved_efforts_for_power(fake_history,1)
+    assert np.array_equal(eh1,[7.,8.]) and np.array_equal(eu1,[5.])
+    assert not np.array_equal(eh1,fake_history[-1]['e_h'])
+    try:
+        saved_efforts_for_power(fake_history,3)
+    except IndexError:
+        pass
+    else:
+        raise AssertionError('Power audit must reject missing saved-state index')
+    # Guard the ACTUAL native call site as well as the history accessor.
+    # The first v0.5 release passed the accessor test but still called
+    # integrated_alpha_eh_x(..., e, ...) with an UNDEFINED name. Checking
+    # the caller's bytecode detects that regression before a PETSc solve.
+    import ast
+    import inspect
+    import textwrap
+    native_tree = ast.parse(textwrap.dedent(inspect.getsource(native_energy_and_walls)))
+    gradient_calls = [node for node in ast.walk(native_tree)
+                      if isinstance(node, ast.Call)
+                      and isinstance(node.func, ast.Name)
+                      and node.func.id == 'integrated_alpha_eh_x']
+    assert len(gradient_calls) == 1, 'Expected one native e_h-gradient diagnostic call'
+    argument = gradient_calls[0].args[4]
+    assert isinstance(argument, ast.Name) and argument.id == 'eh_now', (
+        'The e_h gradient MUST use time-matched e_h from saved_efforts_for_power'
+    )
+    assert 'e' not in native_energy_and_walls.__code__.co_names, (
+        'Undefined bare e in native_energy_and_walls (previous v0.5 NameError)'
+    )
+    print('[OK] Regression: BDF power uses time-matched FE Hamiltonian efforts')
+    print('[OK] Regression: native wall-gradient call uses indexed e_h, not undefined e')
+    print('[OK] Trapezoidal work and exact quadratic BDF candidate derivative')
+    print('[OK] Native FE pairing Gauss quadrature on polynomial products')
+    # The native volume operator is stateful by design, but must be
+    # assembled against the current GetFEM model state at EVERY call.
+    class _TestGetFEMModel:
+        def __init__(self):
+            self.values={name: np.array([float(i+1)]) for i, name in
+                         enumerate(('alpha_h','alpha_u','P','D','Ptheta',
+                                    'theta','e_h','e_u'))}
+            self.active=2.0
+        def variable(self, name):
+            return self.values[name]
+    class _TestGetFEM:
+        @staticmethod
+        def asm(mode, im, rank, expr, region, model):
+            assert (mode, im, rank, expr, region)==(
+                'generic','mock-im',0,'test-energy',1)
+            return np.array([model.active])
+    fake_model=_TestGetFEMModel()
+    snap=native_fe_state_snapshot(fake_model)
+    assert tuple(snap)==('alpha_h','alpha_u','P','D','Ptheta','theta',
+                         'e_h','e_u')
+    fake_model.values['e_h'][0]=99.0
+    assert snap['e_h'][0]==7.0, 'Co-state snapshot must not alias the live FE storage'
+    assert native_current_volume(_TestGetFEM,'mock-im',fake_model,'test-energy')==2.0
+    fake_model.active=3.0
+    assert native_current_volume(_TestGetFEM,'mock-im',fake_model,'test-energy')==3.0
+    print('[OK] Native FE state snapshots are copied; GetFEM volume sees the active state')
+    # New spatial weak-moment quadrature: for x in [0,L], centred xi=x-L/2.
+    # On a symmetric interval, int xi*(a + b*xi) dxi = b*L**3/12.
+    # The quadratic coefficient product is obtained from the SAME GetFEM
+    # interpolation abstraction used in production, not sample-grid traps.
+    L=2.0
+    cm=integrated_fe_product(_PolynomialGF(),((object(),[1.,2.]),),
+        [0.,.31,.84,1.25,2.],coordinate_power=1,coordinate_center=L/2)
+    assert np.isclose(cm,4./3.,atol=2e-15),cm
+    try:
+        integrated_fe_product(_PolynomialGF(),((object(),[1.]),),
+            [0.,1.],coordinate_power=2)
+    except ValueError:
+        pass
+    else: raise AssertionError('Reject unsupported nonlinear test weights')
+    # Independent sign test for a NONTRIVIAL weak residual with Y_L != Y_R.
+    # phi=xi evaluates (-L/2)Y_L+(L/2)Y_R, while phi=1 sees Y_L+Y_R.
+    # For L=2, choosing qdot_xi=3, e_h_xi=-2, resistive=4,
+    # Y_L=1 and Y_R=4 gives bulk=5, boundary=3 -> residual=2 N*m.
+    lin=weak_longitudinal_moment_balance(3.,-2.,4.,1.,4.,
+        length=2.,test='linear')
+    assert lin['bulk']==5. and lin['wall']==3. and lin['residual']==2.
+    cons=weak_longitudinal_moment_balance(3.,-2.,100.,1.,4.,
+        length=2.,test='constant')
+    assert cons['bulk']==1. and cons['wall']==5. and cons['residual']==-4.
+    for corrupted in (float('nan'),float('inf')):
+        try: weak_longitudinal_moment_balance(1.,1.,1.,corrupted,0.,
+                                               length=2.,test='linear')
+        except ValueError: pass
+        else: raise AssertionError('Reject invalid wall moment')
+    assert len(visualize_weak_momentum_tests.__code__.co_varnames)>0
+    print('[OK] Two signed weak CG momentum tests phi=1, xi: native FE quadrature, stress sign, wall moment')
+    # Temporal study plan tests do not invoke the native solver.
+    grid=temporal_study_steps(.04,.002)
+    assert [n for _,_,n in grid]==[20,40,80]
+    assert np.allclose([dt for _,dt,_ in grid],[.002,.001,.0005])
+    try:
+        temporal_study_steps(.041,.002)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('Reject non-common final times in temporal campaign')
+    sample=[{'formulation':k,'dt_s':dt,
+             'final_energy_accepted_trap_defect_J':dt} for k in ('direct','pfem')
+            for dt in (.002,.001,.0005)]
+    assert all(abs(entry['ledger_halving_slope_observed_not_exact_order']-1)<1e-12
+               for entry in temporal_study_orders(sample))
+    # Simple quadratic data nested 3:5 time steps, scalar absolute error.
+    # A previous bug compared mismatched saved times and could report bogus
+    # temporal orders even when each native solve was independently valid.
+    t0=np.array([0.,.5,1.]);t1=np.linspace(0,1,5)
+    x=np.array([-1.,0.,1.])
+    a={'time':t0,'xi':x,'D':np.array([0.,.5,1.])}
+    b={'time':t1,'xi':x,'D':np.array([0.,.25,.5,.75,1.01])}
+    end,_=time_study_field_pair_error(a,b,'D')
+    assert np.isclose(end,.01)
+    b['time'][2]+=.0001
+    try: time_study_field_pair_error(a,b,'D')
+    except ValueError: pass
+    else: raise AssertionError('Reject nonnested saved time grids')
+    # Mechanical bookkeeping: test a synthetic exact quadratic motion on
+    # uniform nodes, with independently consistent FE/canonical water moments.
+    # Neither a physical wall stress closure nor a GetFEM native run is claimed.
+    tc=np.linspace(0.,.04,5); tiny=Physics(force_amplitude=0.,torque_amplitude=0.)
+    Vc=.03+tc*tc; oc=.2-.04*tc*tc; theta_c=.2*tc
+    mc=3000*np.ones_like(tc)
+    Jf=100*np.ones_like(tc); Ic=4000*np.ones_like(tc)
+    xmom=mc*Vc; Lmom=Ic*oc
+    fake={'time':tc,'V':Vc,'omega':oc,'theta':theta_c,
+          'P':tiny.tank_mass*Vc+xmom,
+          'Ptheta':tiny.tank_inertia*oc+Lmom,
+          'theta_effort':np.zeros_like(tc),
+          'mass':mc,'fluid_first_moment':np.zeros_like(tc),
+          'fluid_yaw_inertia':Jf,
+          'fluid_relative_momentum':(xmom-mc*Vc)/np.cos(theta_c)}
+    # Adjust the physical moment so that I_f omega is the exact fluid
+    # angular momentum. No hidden hand-tuned action/reaction cancellation.
+    fake['fluid_yaw_inertia']=Ic*np.ones_like(tc)
+    walls=[{'t':str(tt),'p_hydro_L_N':'1','p_hydro_R_N':'2',
+            'tau_grad_L_N':'0','tau_grad_R_N':'0',
+            'Y_weak_sum_N':'0'} for tt in tc]
+    try:
+        mechanical_exchange_from_saved_native(fake,walls,tiny)
+    except ValueError as exc:
+        # Synthetic fluid momentum does NOT obey the true dynamic global
+        # equations with zero forcing; the gate must detect that mismatch.
+        assert 'bookkeeping failed' in str(exc),str(exc)
+    else:
+        raise AssertionError('Reject synthetic momentum that violates external force/torque balances')
+    # A true static closed case has independent zero total P-dot and
+    # vanishing canonical e_theta; both shell balance gates must PASS.
+    fake['V']=np.full_like(tc,.03)
+    fake['omega']=np.full_like(tc,.2)
+    fake['P']=tiny.tank_mass*fake['V']+mc*fake['V']
+    fake['Ptheta']=tiny.tank_inertia*fake['omega']+Ic*fake['omega']
+    series,physical=mechanical_exchange_from_saved_native(fake,walls,tiny)
+    assert len(series)==5 and physical['max_BDF2_action_reaction_force_closure_N']<1e-9
+    assert physical['max_BDF2_action_reaction_torque_closure_Nm']<1e-9
+    walls[2]['t']='0.012'
+    try: mechanical_exchange_from_saved_native(fake,walls,tiny)
+    except ValueError as exc: assert 'time-aligned' in str(exc)
+    else: raise AssertionError('Reject mismatched saved-state FE wall traces')
+    print('[OK] Mechanical actions: FE momentum reconstruction, BDF2 closure, and time alignment')
+    # Presentation-only regression: the P1-A HTML extraction must not
+    # change markup bytes, escaping, title ordering or filenames.
+    # Deliberately use characters needing HTML escaping in the fixture.
+    import tempfile
+    with tempfile.TemporaryDirectory() as html_temp:
+        html_folder = Path(html_temp)
+        create_html_overview(
+            html_folder,
+            {'status': 'PASS<&>',
+             'scientific_limitations': ['A<B & C', 'Unqualified wall force']},
+            ['01_fluid_profiles.png', '11_weak_momentum_constant_and_linear.png'],
+            ['03_wall_contributions_native.gif'],
+        )
+        html_bytes = (html_folder / 'index.html').read_bytes()
+        assert hashlib.sha256(html_bytes).hexdigest() == (
+            '8692b636da6b503834882fe277a2903f068ee8e3bb8eb3b10da664c7d496f532'
+        ), 'HTML layout, markup or escaping changed'
+    print('[OK] Existing-output sampled field comparison uses exactly shared time nodes')
+    print('[OK] 3-level BDF study planning and observed-halving calculation')
+    print('PASS_UNIFIED_OFFLINE_SELF_TESTS (NOT native GetFEM/PETSc)')
+
+
+def check_saved_output(directory: Path, *, require_native_states: bool=True) -> None:
+    """Check saved solver evidence without initializing SCRIMP/GetFEM/PETSc."""
+    directory=Path(directory)
+    report=json.loads((directory/'report.json').read_text(encoding='utf-8'))
+    if not report['status'].startswith('PASS_'):
+        raise AssertionError('Numerical run not reported PASS: '+report['status'])
+    locations=[directory/'direct',directory/'pfem'] if (directory/'pfem').is_dir() else [directory/'native']
+    for sub in locations:
+        with np.load(sub/'fields.npz',allow_pickle=False) as archive:
+            t=np.asarray(archive['time']);h=np.asarray(archive['h']);u=np.asarray(archive['relative_u'])
+            assert np.all(np.isfinite(t)) and np.all(np.diff(t)>0)
+            assert h.shape==u.shape and h.shape[0]==len(t) and h.min()>0
+            assert 'energy' in archive and 'mass' in archive
+        path=sub/'native_states.npz'
+        if require_native_states:
+            with np.load(path,allow_pickle=False) as state:
+                saved=np.asarray(state['time']);z=np.asarray(state['z'])
+                assert np.array_equal(t,saved), 'FE coefficient times must equal sampled times'
+                assert z.shape[0]==len(t) and z.ndim==2 and z.shape[1]>0
+                assert np.isfinite(z).all(), 'Non-finite FE state coefficients'
+        if (sub/'wall_energy_native.csv').exists():
+            with (sub/'wall_energy_native.csv').open(newline='',encoding='utf-8') as file:
+                wall=list(csv.DictReader(file))
+            assert len(wall)==len(t), 'Missing saved GetFEM wall diagnostic rows'
+            assert all(abs(float(item['t'])-tt)<1e-12 for item,tt in zip(wall,t))
+    print('PASS_SAVED_NATIVE_SOLUTIONS',str(directory),'cases=',len(locations))
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--self-test',action='store_true',help='Run solver-free analytical/regression suite')
+    p.add_argument('--check-output',type=Path,help='Validate a saved solver output directory')
+    p.add_argument('--legacy',action='store_true',
+                   help='Allow historical results without native_states.npz')
+    args=p.parse_args(argv)
+    if not args.self_test and args.check_output is None:
+        p.error('Choose --self-test and/or --check-output')
+    if args.self_test:unified_self_test()
+    if args.check_output is not None:
+        check_saved_output(args.check_output,require_native_states=not args.legacy)
+    return 0
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

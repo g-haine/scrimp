@@ -524,3 +524,40 @@ P4/P5 (beam FE and beam coupling) remain out of scope.
 The user's `p1d3_qualification.zip` and `p1d2_qualification.zip` were compared by all 34 relative archive paths. **31/34 are byte-for-byte identical** (two `fields.npz`, numerical CSV/JSON, 14 PNGs and HTML); only two solver logs and `report.json` differ, the latter exclusively in source SHA and output directory. Both direct/PFEM native runs completed 20 accepted BDF steps with 0 rejections and 0 Newton failures; every recorded weak/power value equals P1-D2 exactly. The P1-D3 source SHA-256 is `d51ca9a09e4abe9196e9169b0c471a923d87afebe5232031cb5f2659520cd041`.
 
 **P1 closed/qualified** against the fixed native case (P1-A, P1-B, P1-C1/C2/C3/C4 and P1-D1/D2/D3), with no numerical output change. This does not mean arbitrary meshes, methods or MPI configurations have all passed native qualification. The next phase is the separate formal/numerical energy-structure audit in [`SWE_MOVING_TANK_P2_STRUCTURE.md`](SWE_MOVING_TANK_P2_STRUCTURE.md); the Python driver is unchanged.
+
+## Three-file responsibility split — post-P1 source refactor (9 December 2026)
+
+Following the user's decision to keep exactly **three active Python files**,
+the historical single-file solver has been split into
+`swe_moving_tank_scrimp.py` (simulation + saved native states),
+`swe_moving_tank_tests.py` (offline tests + saved-output validation)
+and `swe_moving_tank_media.py` (figures/GIF/HTML + read-only research
+postprocessing). The original finite-element builder and all
+port-Hamiltonian bricks, physical macros and PETSc time-step settings
+are untouched.
+
+New outputs include native `native_states.npz` holding accepted
+`t` and full FE state vectors `z`. All previous `fields.npz`, CSV,
+JSON, energy/wall diagnostics and parity checks are retained. The
+new simulator does not create media; the media command rerenders from
+`fields.npz` and `wall_energy_native.csv` without SCRIMP/GetFEM.
+
+Source SHA-256: simulator
+`39408db3744aac2ee0891d0cee5892296ada8605ca09a7c72d86e2fa8e54a9d1`,
+tests `e91ead2a7207fe175aae0f4e4cb510dc7bb43dff9516933700e1cb3153599218`,
+media `cd26eaafe5512fa4f79579aa8aa111d8cdc9292e8c3099d3dbeb8ae5a6b361cd`.
+
+Offline tests: compile all three files; full analytic self-test PASS;
+replayed CSV/JSON/NPZ exports byte-identical; archived 14 PNGs have
+pixel-identical RGBA output (PNG bytes vary with Matplotlib version);
+HTML byte-identical; 3 GIFs generated; archived three-level time-study
+and mechanical-exchange analyses PASS without PETSc.
+
+**Native gate PENDING:** a new short direct/PFEM run is required
+before claiming the separated three-file simulator is native-qualified.
+No changes to SCRIMP core or release branch. The P2 general structure
+testing programme proposed earlier is not an active priority: SCRIMP
+already implements the structured spatial discretization, and BDF
+is known not to preserve the pH time structure. The next objective
+is a robust physical fluid+tank simulation, not redundant verification
+of SCRIMP's abstract spatial machinery.
