@@ -226,6 +226,56 @@ def test_spinup_synthetic_evidence() -> None:
         pair=render_spinup_form_comparison({"data":synthetic},
                                             {"data":synthetic},folder)
         assert (folder/pair).stat().st_size>1000
+
+        # Symmetric hydrostatic pressure: each wall carries ~11 kN
+        # while their signed difference is ~0. Prior figure mistakenly
+        # displayed only that zero net force behind the viscous traces.
+        # Test both a distinct magnitude panel and the native GIF path.
+        wall_rows=[]
+        for ti in [0.,.5,1.]:
+            p=11036.25+178.0*ti
+            wall_rows.append({
+                't':ti,'P_diss_gradient_W':.001*ti,
+                'H_native_J':20000.+ti,
+                'cumulative_external_work_J':ti,
+                'cumulative_dissipation_J':0.,
+                'energy_accepted_trap_defect_J':0.,
+                'p_hydro_L_N':p,'p_hydro_R_N':p,
+                'F_hydro_on_tank_N':0.,
+                'Y_weak_sum_N':0.,
+                'n_tau_grad_L_N':.6*ti,
+                'n_tau_grad_R_N':-.6*ti,
+                'P_Y_relative_W':0.,
+                'P_visc_grad_relative_W':0.,
+                'mass_kg':3000.,
+                'q_const_reconstructed_residual_N':0.,
+            })
+        hydro_fig,hydro_ax=plt.subplots()
+        left,right=plot_hydrostatic_wall_magnitudes(
+            hydro_ax,np.asarray([row['t'] for row in wall_rows]),
+            np.asarray([row['p_hydro_L_N'] for row in wall_rows]),
+            np.asarray([row['p_hydro_R_N'] for row in wall_rows]))
+        np.testing.assert_array_equal(left.get_ydata(),right.get_ydata())
+        assert right.get_zorder()>left.get_zorder()
+        assert right.get_color()=="C1" and right.get_marker()=="o"
+        assert right.get_markevery() is not None
+        assert np.isclose(right.get_ydata()[-1],11.21425)
+        plt.close(hydro_fig)
+        wall_files=visualize_wall_and_power(wall_rows,folder,"synthetic")
+        assert "06_wall_terms_not_total_force.png" in wall_files
+        for wall_file in wall_files:
+            assert (folder/wall_file).stat().st_size>1000
+        wall_gif=write_wall_history_gif(
+            wall_rows,folder,max_frames=3,fps=2)
+        assert (folder/wall_gif).stat().st_size>1000
+        corrupted_wall=[dict(row) for row in wall_rows]
+        corrupted_wall[1]['F_hydro_on_tank_N']=1.
+        try:
+            visualize_wall_and_power(corrupted_wall,folder,"synthetic")
+        except ValueError as exc:
+            assert 'resultant inconsistent' in str(exc)
+        else:
+            raise AssertionError("Reject inconsistent signed hydrostatic wall force")
         settings={"scheme":"bdf","mesh_size":.1,"degree_h":2,
                   "degree_u":2,"quadrature_order":9,"dt":.002,
                   "final_time":50.,"points":101,"physics_preset":"research"}
