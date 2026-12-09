@@ -518,3 +518,9 @@ compare the 34 outputs against `p1d2_qualification.zip`.
 P1 cannot be declared completely native-qualified until this comparison
 passes. This work concerns **fluid + translating/yawing rigid tank only**:
 P4/P5 (beam FE and beam coupling) remain out of scope.
+
+## P1 final native gate — P1-D3 fully qualified (9 December 2026)
+
+The user's `p1d3_qualification.zip` and `p1d2_qualification.zip` were compared by all 34 relative archive paths. **31/34 are byte-for-byte identical** (two `fields.npz`, numerical CSV/JSON, 14 PNGs and HTML); only two solver logs and `report.json` differ, the latter exclusively in source SHA and output directory. Both direct/PFEM native runs completed 20 accepted BDF steps with 0 rejections and 0 Newton failures; every recorded weak/power value equals P1-D2 exactly. The P1-D3 source SHA-256 is `d51ca9a09e4abe9196e9169b0c471a923d87afebe5232031cb5f2659520cd041`.
+
+**P1 closed/qualified** against the fixed native case (P1-A, P1-B, P1-C1/C2/C3/C4 and P1-D1/D2/D3), with no numerical output change. This does not mean arbitrary meshes, methods or MPI configurations have all passed native qualification. The next phase is the separate formal/numerical energy-structure audit in [`SWE_MOVING_TANK_P2_STRUCTURE.md`](SWE_MOVING_TANK_P2_STRUCTURE.md); the Python driver is unchanged.

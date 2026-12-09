@@ -71,23 +71,24 @@ fingerprint and a chronological qualification log, is
 | P1-C4 — weak moments for phi=1 and phi=xi | **Native-qualified** |
 | P1-D1 — initial states and PETSc/DAE settings | **Native-qualified** |
 | P1-D2 — domain, FE, states and port registration | **Native-qualified** |
-| P1-D3 — physical macros, interconnection, viscous, constitutive and wall bricks | **New: native qualification pending** |
+| P1-D3 — physical macros, interconnection, viscous, constitutive and wall bricks | **Native-qualified: P1 complete** |
 
-The last native-qualified source is P1-D2, SHA-256
-`e560ac7135ce5aa22e717d9bbfa225ab20d05573da3cb646cf222760f85277ce`.
-The supplied `p1d2_qualification.zip` reproduces P1-D1 numerical
-outputs exactly (31/34 identical files; only source/path metadata
-and solver runtime logs differ).
-
-Current P1-D3 source SHA-256 (**requires new native qualification**):
+**P1 fully native-qualified on the short serial reference.**
+The final P1-D3 source is SHA-256
 `d51ca9a09e4abe9196e9169b0c471a923d87afebe5232031cb5f2659520cd041`.
+The user-provided `p1d3_qualification.zip` reproduces P1-D2 exactly
+for 31/34 files; only two solver logs and source/path metadata differ.
+Both independent direct/PFEM solves have 20 accepted BDF steps, 0
+rejections and 0 Newton failures. No full-mesh or MPI generalization
+is implied.
 
-P1-D3 extracts macros and the complete pH/direct/PFEM/wall brick list
-into two single-file helpers. All original expressions and insertion
-order are preserved. The complete model-construction trace equals P1-D2
-in 128 mock scenarios. This does **not** substitute for a native solve.
+**P2 mathematical audit:** [`SWE_MOVING_TANK_P2_STRUCTURE.md`](SWE_MOVING_TANK_P2_STRUCTURE.md)
+contains the formal weighted skew pairing, Hamiltonian efforts,
+PFEM DG-port projection/elimination proof, the numerical evidence and
+the next rigorous GetFEM/PETSc verification gates. The source remains
+unchanged.
 
-For the current native qualification, use this **fresh** output folder:
+To reproduce the last native P1 reference in a **fresh** output folder:
 
 ```bash
 python -m py_compile sandbox/swe_moving_tank_scrimp.py
@@ -96,7 +97,7 @@ python sandbox/swe_moving_tank_scrimp.py \
     --compare-pfem --wall-audit --no-gifs --scheme bdf \
     --mesh-size 0.1 --degree-h 2 --degree-u 2 \
     --quadrature-order 9 --nu 0.001 --dt 0.002 --final-time 0.04 \
-    --output-dir sandbox/outputs/swe_moving_tank/p1d3_qualification
+    --output-dir sandbox/outputs/swe_moving_tank/p1_final_reference_replay
 ```
 
 `research/sloshing-tank` is the **only** development branch, with
