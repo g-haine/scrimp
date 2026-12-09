@@ -1643,3 +1643,55 @@ fresh directory. The goal is `ISSUE43_EPS_POLISH
 mode=bordered_mumps` with reduced
 `||Jaa*V*eta||` and full native `||F_a||<=1e-11`,
 without modifying any DAE, rank, physics or power gates.
+
+## 9 Dec 2026 — native bordered null polishing MPI1/2/4 PASS
+
+User's container tests after source compile: **6/6 offline EPS-engine
+source guards PASS**. Native `tests/test_issue43_algebraic_bordered.py`
+**7/7 PASS per MPI=1, MPI=2 and MPI=4**: historical bordered algebraic
+rate cases (including rank0, nonnormal and incompatible RHS rejection),
+plus three new tests of opt-in kernel polishing.
+
+Both original-left and original-right kernel defects on the *original*
+PETSc operator decreased as follows, identically in all three MPI
+sizes:
+- nonnormal distinct left/right spaces: `3.000e-07` to `1.110e-16`;
+- PFEM-like small-positive-gap nonnormal case:
+  `1.726e-10` to `2.776e-17`;
+- rank0 case: no-op.
+
+The integrated native `tests/test_rank_reduced_distributed.py
+--native-smoke` with `SCRIMP_DAE_RANK_SPECTRAL_ENGINE=eps`,
+`SCRIMP_DAE_RANK_EPS_SHIFT=0.1` and
+`SCRIMP_DAE_RANK_NULL_POLISH=1` also **PASS 3/3 synthetic
+original augmented-KKT scenarios on EACH of MPI=1/2/4**.
+
+| Scenario | MPI1 original KKT residual | MPI2 | MPI4 |
+|---|---:|---:|---:|
+| Nullity 2 | 4.436705381e-16 | 7.516079375e-16 | 3.653648254e-16 |
+| Nullity 0 | 8.441528768e-17 | 8.441528768e-17 | 8.441528768e-17 |
+| Nullity 1 | 4.215742109e-14 | 9.453208419e-16 | 1.243623248e-14 |
+
+The MPI2 nullity-1 example **actually triggered** the reused
+bordered MUMPS refinement: original null defect
+`1.55394807e-12` to `4.47545209e-16`,
+bordered residual `4.99600361e-16`.
+The other synthetic examples chose
+`ISSUE43_EPS_POLISH mode=already_precise` and retained
+already accurate EPS directions. The original-KKT gates
+passed unchanged; no threshold or physical model changed.
+
+**Next gate, NOT YET RUN:** the *real* viscous PFEM 258-DOF
+physical driver at MPI=1, `h=0.1`, CG2/CG2-DG1, Q9,
+`nu=0.001`, BDF `dt=0.002, T=0.04`, EPS shift
+`2e-6` and effective EPS tolerance `1e-14`, with
+`SCRIMP_DAE_RANK_NULL_POLISH=1`. Run only PFEM, in a
+fresh directory, using the existing `sandbox/swe_moving_tank_scrimp.py`
+and existing saved-output validation on success.
+The decisive checks are ORIGINAL `Jaa` kernel residuals,
+`Jaa*(V eta)` reaction leakage, final nonlinear `||F_a||`
+<= unchanged `1e-11`, subsequent original IFunction,
+accepted BDF steps and viscous power/energy diagnostics.
+A synthetic PASS is **not** yet a physical PFEM PASS.
+Keep #43 open; research branch only, `[skip ci]`; no Actions,
+master, release or alternative save/export system.
