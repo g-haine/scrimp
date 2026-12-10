@@ -57,9 +57,6 @@ The numerical solver saves actual accepted PETSc state vectors, sampled
 spatial fields, GetFEM-native integrals, CSV and JSON diagnostics. Figures,
 GIFs and HTML are generated from the saved evidence independently.
 The historical direct/resistive-port comparison was native-qualified through P1-D3.
-All solver diagnostics and scientific limitations use English; figure labels,
-GIF captions and HTML narration are maintained in swe_moving_tank_media.py.
-Presentation-language changes never alter the native numerical evidence.
 
 Critical interpretation limits
 ------------------------------
