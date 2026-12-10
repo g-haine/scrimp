@@ -663,6 +663,25 @@ def unified_self_test():
         assert page.index('11_weak_momentum_constant_and_linear.png') < page.index(
             '03_wall_contributions_native.gif')
         assert 'Direct/PFEM' not in page, 'Obsolete representation label returned'
+    # Preserve English-language research presentation across plot types,
+    # animation captions, and HTML reports without requiring Matplotlib.
+    assert '<html lang="en">' in page
+    media_source=(Path(__file__).with_name('swe_moving_tank_media.py')
+                  .read_text(encoding='utf-8'))
+    expected_english_labels=(
+        'Left wall: hydrostatic pressure magnitude',
+        'Signed differences from the gradient evaluation (no visual offsets)',
+        'Spin-up: simulated free surface and target',
+        'Tank-fixed coordinate ξ [m]',
+        'Applied external torque',
+        'Torque-driven response (ω not prescribed)',
+        'Time-quadrature defect, not a wall force',
+        'BDF2 startup schedules compared for the SAME physical case',
+        'BDF2 startup comparison',
+    )
+    for label in expected_english_labels:
+        assert label in media_source, f'English research label missing: {label}'
+    print('[OK] English labels preserved in figures, animations, and HTML')
     # Media regression: CSV has the startup weak-moment field as an
     # empty value (None), whereas live solver dictionaries omit the key.
     # Neither representation must plot t=0 as the first BDF diagnostic.
