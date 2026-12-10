@@ -1322,7 +1322,7 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
     samples=np.unique([0,len(t)//4,len(t)//2,len(t)-1])
     for i in samples:
         ax[0].plot(xi,1e3*(h[i]-m_depth),
-                   label=f"Calcul t={t[i]:.3g} s")
+                   label=f"Computed t={t[i]:.3g} s")
     ax[0].plot(xi,1e3*(ref_target-m_depth),ls="--",lw=2,
                label="Theoretical parabola at the final target speed")
     ax[0].set(title="Spin-up: simulated free surface and target",
@@ -1352,7 +1352,7 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
     axs[1,0].plot(t,1e3*rms_target,ls="--",label="Target parabola at final ω")
     axs[1,0].set(ylabel="Free-surface RMS [mm]",title="Approach to equilibrium")
     axs[1,0].legend(fontsize=8)
-    axs[1,1].plot(t,np.max(np.abs(u),axis=1),label="max |u relatif|")
+    axs[1,1].plot(t,np.max(np.abs(u),axis=1),label="max |relative u|")
     axs[1,1].set(ylabel="Speed [m/s]",title="Fluid relaxation")
     axs[1,1].legend(fontsize=8)
     axs[2,0].plot(t,work,label="External work")
@@ -1439,7 +1439,7 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
         low,high=float(np.min(ybounds)),float(np.max(ybounds))
         padding=max(1.,.1*(high-low))
         ax.set(xlim=(xi[0],xi[-1]),ylim=(low-padding,high+padding),
-               xlabel="Position ξ [m]",
+               xlabel="Tank-fixed position ξ [m]",
                ylabel="Free-surface deformation h - h̄ [mm]")
         ax.legend(loc="best",fontsize=9);ax.grid(alpha=.3)
         title=ax.set_title("")
