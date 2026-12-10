@@ -93,12 +93,12 @@ def plot_hydrostatic_wall_magnitudes(ax, t, left_N, right_N):
         raise ValueError("Invalid native hydrostatic wall-pressure histories")
     marks=max(1,len(t)//12)
     l,=ax.plot(t,left/1000.,color="C0",lw=2,zorder=2,
-               label="Paroi gauche : amplitude de pression")
+               label="Left wall: hydrostatic pressure magnitude")
     r,=ax.plot(t,right/1000.,color="C1",ls="--",lw=1.6,zorder=5,
                marker="o",markevery=marks,markersize=4.5,
                markerfacecolor="white",markeredgecolor="C1",
-               label="Paroi droite : amplitude de pression")
-    ax.set(title="Forces hydrostatiques individuelles (sens opposés)",
+               label="Right wall: hydrostatic pressure magnitude")
+    ax.set(title="Individual hydrostatic wall forces (opposite directions)",
            ylabel="Amplitude [kN]")
     ax.legend(fontsize=8,loc="best")
     ax.grid(alpha=0.25)
@@ -128,9 +128,9 @@ def viscous_power_identity_series(rows: list[dict]) -> dict:
         raise ValueError("Non-increasing native viscous-power timestamps")
     reference=values("P_diss_gradient_W")
     names=(
-        ("P_diss_port_W", "Port résistif : ∫eᵣfᵣ"),
-        ("P_diss_constitutive_W", "Loi constitutive : ∫4ρναfᵣ²"),
-        ("P_diss_weak_gradient_W", "Forme faible : ∫eᵣ∂ξeᵤ"),
+        ("P_diss_port_W", "Resistive port: ∫eᵣfᵣ"),
+        ("P_diss_constitutive_W", "Constitutive law: ∫4ρναfᵣ²"),
+        ("P_diss_weak_gradient_W", "Weak form: ∫eᵣ∂ξeᵤ"),
     )
     has_port="P_diss_port_W" in rows[0]
     if not has_port and any(
@@ -176,9 +176,9 @@ def visualize_wall_and_power(rows: list[dict], folder: Path, label: str) -> list
     # numerical identity defects, with their TRUE values and units.
     identity=viscous_power_identity_series(rows)
     port_labels=(
-        ("P_diss_port_W", r"Port résistif $\int e_r f_r$", "C1", "o"),
+        ("P_diss_port_W", r"Resistive port $\int e_r f_r$", "C1", "o"),
         ("P_diss_constitutive_W", r"Constitutive $\int 4\rho\nu\alpha f_r^2$", "C2", "s"),
-        ("P_diss_weak_gradient_W", r"Faible $\int e_r\,\partial_\xi e_u$", "C3", "^"),
+        ("P_diss_weak_gradient_W", r"Weak form $\int e_r\,\partial_\xi e_u$", "C3", "^"),
     )
     if identity["compared"]:
         fig,axs=plt.subplots(2,1,figsize=(12,8),sharex=True,
@@ -199,9 +199,9 @@ def visualize_wall_and_power(rows: list[dict], folder: Path, label: str) -> list
         axs[0].plot(t,1e3*vals,color=color,ls="None",
                     marker=marker,markevery=mark_idx,
                     markersize=4.2,markerfacecolor="white",zorder=4+idx,
-                    label=display+" (points)")
-    axs[0].set(title=f"{label} : dissipation native GetFEM (quatre évaluations)",
-               ylabel="Puissance dissipée [mW]")
+                    label=display+" (markers)")
+    axs[0].set(title=f"{label}: native GetFEM dissipation (four evaluations)",
+               ylabel="Dissipated power [mW]")
     axs[0].grid(alpha=0.25)
     axs[0].legend(loc="best",fontsize=8,ncol=1)
     if identity["compared"]:
@@ -213,20 +213,20 @@ def visualize_wall_and_power(rows: list[dict], folder: Path, label: str) -> list
             mark_idx=np.arange(idx,len(t),max(1,len(t)//16))
             ax.plot(t,delta,color=color,lw=1.1,ls=("--","-.",":")[idx],
                     marker=marker,markevery=mark_idx,markersize=4,
-                    markerfacecolor="white",label=display+" − gradient")
+                    markerfacecolor="white",label=display+" − gradient reference")
         ax.axhline(0,color="black",ls=":",lw=1,alpha=0.5)
         ax.ticklabel_format(axis="y",style="sci",scilimits=(-2,2))
-        summary="Écarts max |ΔP| [W] : "+ "  |  ".join(
+        summary="Maximum |ΔP| [W]: "+ "  |  ".join(
             f"{name.split('_')[2]}={identity['max_abs_errors_W'][name]:.2e}"
             for name,_,_,_ in port_labels)
         ax.text(.01,.03,summary,transform=ax.transAxes,
                 ha="left",va="bottom",fontsize=8,
                 bbox={"facecolor":"white","edgecolor":"none","alpha":0.86})
-        ax.set(title="Écarts signés à l'évaluation par gradient (sans décalage graphique)",
-               ylabel="Δ puissance [W]")
+        ax.set(title="Signed differences from the gradient evaluation (no visual offsets)",
+               ylabel="Δ power [W]")
         ax.legend(loc="best",fontsize=8)
         ax.grid(alpha=.25)
-    axs[-1].set_xlabel("Temps [s]")
+    axs[-1].set_xlabel("Time [s]")
     name = "04_resistive_port_power.png"
     fig.savefig(folder/name, dpi=170); plt.close(fig); names.append(name)
 
@@ -261,33 +261,33 @@ def visualize_wall_and_power(rows: list[dict], folder: Path, label: str) -> list
     multipliers=col("Y_weak_sum_N")
     marks=max(1,len(t)//12)
     axs[1].plot(t,viscL,color="C2",lw=1.9,
-                label="Action visqueuse normale gauche")
+                label="Left normal viscous contribution")
     axs[1].plot(t,viscR,color="C3",lw=1.9,
-                label="Action visqueuse normale droite")
+                label="Right normal viscous contribution")
     axs[1].plot(t,multipliers,color="C1",ls="--",lw=1.5,
                 marker="s",markevery=marks,markersize=3.5,
                 markerfacecolor="white",zorder=4,
-                label="Somme des multiplicateurs faibles")
+                label="Sum of weak boundary multipliers")
     axs[1].plot(t,hydro_net,color="C0",ls=":",lw=1.8,zorder=5,
                 marker="o",markevery=marks,markersize=4,
                 markerfacecolor="white",
-                label="Résultante hydrostatique p_R - p_L")
-    axs[1].set(ylabel="Contributions signées [N]",
-               title="Résultante et termes visqueux : NE PAS sommer comme force totale")
+                label="Hydrostatic resultant p_R - p_L")
+    axs[1].set(ylabel="Signed contributions [N]",
+               title="Resultant and viscous terms: DO NOT sum as a total force")
     axs[1].legend(fontsize=8,loc="best")
     cancellation=f"max |p_R - p_L| = {np.max(np.abs(hydro_net)):.3g} N"
     axs[1].text(.02,.04,cancellation,transform=axs[1].transAxes,
                 fontsize=9,ha="left",va="bottom",
                 bbox={"facecolor":"white","alpha":.85,"edgecolor":"none"})
     axs[2].plot(t,col("P_Y_relative_W"),
-                label="Multiplicateur × vitesse relative à la paroi")
+                label="Boundary multiplier × relative wall speed")
     axs[2].plot(t,col("P_visc_grad_relative_W"),
-                label="Gradient visqueux × vitesse relative")
+                label="Viscous gradient × relative wall speed")
     if "P_er_relative_W" in rows[0]:
         axs[2].plot(t,col("P_er_relative_W"),ls="--",
-                    label="Port résistif e_r × vitesse relative")
-    axs[2].set(xlabel="Temps [s]",ylabel="Puissance relative [W]",
-               title="Puissances de paroi (sans postuler une force totale)")
+                    label="Resistive port e_r × relative wall speed")
+    axs[2].set(xlabel="Time [s]",ylabel="Relative power [W]",
+               title="Wall power contributions (without assuming a total force)")
     axs[2].legend(fontsize=8,loc="best")
     for ax in axs:ax.grid(alpha=0.25)
     name="06_wall_terms_not_total_force.png"
@@ -552,8 +552,8 @@ def write_wall_history_gif(rows: list[dict], folder: Path, *, max_frames: int=48
 def render_html_overview(report: dict, graphics: list[str], gifs: list[str]) -> str:
     """Render the existing evidence page without touching the filesystem.
 
-    Keep its labels, escaping, ordering, and markup byte-for-byte identical
-    to the native-qualified baseline. HTML is presentational, not a power
+    Keep the HTML structure, escaping, ordering and file references stable.
+    Human-readable labels are English. HTML is presentational, not a power
     balance or a numerical acceptance gate.
     """
     from html import escape
@@ -1266,18 +1266,18 @@ def plot_spinup_tracking_curves(ax, t, command, ideal_spin, omega,
     artists={}
     artists["command"],=ax.plot(
         t,command,color="C0",lw=1.9,zorder=2,
-        label="Consigne instantanée ω_cmd(t)")
+        label="Instantaneous angular-speed command ω_cmd(t)")
     artists["actual"],=ax.plot(
         t,omega,color="C2",lw=2.2,zorder=3,
-        label="Vitesse réelle issue de PFEM")
+        label="Actual PFEM angular speed")
     artists["reference"],=ax.plot(
         t,ideal_spin,color="C1",ls="--",lw=1.7,zorder=5,
         marker="o",markevery=markers,markersize=5,
         markerfacecolor="white",markeredgecolor="C1",
-        label="Référence à inertie constante (orange)")
+        label="Constant-inertia reference (orange)")
     artists["target"]=ax.axhline(
         target,color="C0",ls=":",lw=1.8,zorder=1,
-        label="Cible asymptotique t → ∞")
+        label="Asymptotic target as t → ∞")
     return artists
 
 
@@ -1324,17 +1324,17 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
         ax[0].plot(xi,1e3*(h[i]-m_depth),
                    label=f"Calcul t={t[i]:.3g} s")
     ax[0].plot(xi,1e3*(ref_target-m_depth),ls="--",lw=2,
-               label="Parabole théorique à la consigne finale")
-    ax[0].set(title="Mise en rotation : surface libre réelle et cible",
-              ylabel="Déformation h - h̄ [mm]")
+               label="Theoretical parabola at the final target speed")
+    ax[0].set(title="Spin-up: simulated free surface and target",
+              ylabel="Free-surface deformation h - h̄ [mm]")
     ax[0].legend(fontsize=8);ax[0].grid(alpha=.3)
     for i in samples[1:]:
         ax[1].plot(xi,1e3*(h[i]-ref_current[i]),
-                   label=f"Erreur à ω(t), t={t[i]:.3g} s")
+                   label=f"Error at ω(t), t={t[i]:.3g} s")
     ax[1].axhline(0,ls=":",lw=1)
-    ax[1].set(xlabel="Coordonnée solidaire du réservoir ξ [m]",
-              ylabel="h - parabole(ω réel) [mm]",
-              title="Écart à la parabole de la vitesse réellement atteinte")
+    ax[1].set(xlabel="Tank-fixed coordinate ξ [m]",
+              ylabel="h - parabola(actual ω) [mm]",
+              title="Deviation from the parabola at the actual angular speed")
     ax[1].legend(fontsize=8);ax[1].grid(alpha=.3)
     first="12_spinup_profiles_and_parabola.png"
     fig.savefig(folder/first,dpi=180);plt.close(fig)
@@ -1343,29 +1343,29 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
                          constrained_layout=True)
     plot_spinup_tracking_curves(
         axs[0,0],t,command,ideal_spin,omega,cfg.spinup_target_spin)
-    axs[0,0].set(ylabel="Vitesse angulaire [rad/s]",title="Montée en rotation")
+    axs[0,0].set(ylabel="Angular speed [rad/s]",title="Spin-up response")
     axs[0,0].legend(fontsize=8)
-    axs[0,1].plot(t,torque,label="Couple extérieur effectivement appliqué")
-    axs[0,1].set(ylabel="Couple [N m]",title="Commande par couple (ω non imposé)")
+    axs[0,1].plot(t,torque,label="Applied external torque")
+    axs[0,1].set(ylabel="Torque [N m]",title="Torque-driven response (ω not prescribed)")
     axs[0,1].legend(fontsize=8)
-    axs[1,0].plot(t,1e3*rms,label="Parabole pour ω(t)")
-    axs[1,0].plot(t,1e3*rms_target,ls="--",label="Parabole cible ω_final")
-    axs[1,0].set(ylabel="RMS de hauteur [mm]",title="Approche de l'équilibre")
+    axs[1,0].plot(t,1e3*rms,label="Parabola at ω(t)")
+    axs[1,0].plot(t,1e3*rms_target,ls="--",label="Target parabola at final ω")
+    axs[1,0].set(ylabel="Free-surface RMS [mm]",title="Approach to equilibrium")
     axs[1,0].legend(fontsize=8)
     axs[1,1].plot(t,np.max(np.abs(u),axis=1),label="max |u relatif|")
-    axs[1,1].set(ylabel="Vitesse [m/s]",title="Relaxation du fluide")
+    axs[1,1].set(ylabel="Speed [m/s]",title="Fluid relaxation")
     axs[1,1].legend(fontsize=8)
-    axs[2,0].plot(t,work,label="Travail extérieur")
-    axs[2,0].plot(t,visc,ls="--",label="Dissipation cumulée")
-    axs[2,0].set(ylabel="Énergie [J]",xlabel="Temps [s]",
-                 title="Échanges d'énergie aux états acceptés")
+    axs[2,0].plot(t,work,label="External work")
+    axs[2,0].plot(t,visc,ls="--",label="Cumulative viscous dissipation")
+    axs[2,0].set(ylabel="Energy [J]",xlabel="Time [s]",
+                 title="Energy exchanges at accepted states")
     axs[2,0].legend(fontsize=8)
-    axs[2,1].plot(t,1e3*ledger,label="Défaut énergie (trapézoïdes)")
-    axs[2,1].set(ylabel="Défaut [mJ]",xlabel="Temps [s]",
-                 title="Résidu du bilan, non égal à l'erreur sur la solution")
+    axs[2,1].plot(t,1e3*ledger,label="Energy-ledger defect (trapezoidal)")
+    axs[2,1].set(ylabel="Defect [mJ]",xlabel="Time [s]",
+                 title="Ledger residual, not the solution error")
     axs[2,1].legend(fontsize=8)
     for ax in axs.ravel():ax.grid(alpha=.3)
-    fig.suptitle("Contrôles physiques — excitation par couple, départ au repos",
+    fig.suptitle("Physical checks — torque-driven spin-up from rest",
                  fontsize=14)
     second="13_spinup_physical_dashboard.png"
     fig.savefig(folder/second,dpi=160);plt.close(fig)
@@ -1378,23 +1378,23 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
     plot_spinup_tracking_curves(
         ax[0],t,command,ideal_spin,omega,cfg.spinup_target_spin)
     ax[0].set(ylabel="ω [rad/s]",
-              title="Consigne et réponse au couple extérieur : trois objets distincts")
+              title="Command and torque response: three distinct quantities")
     ax[0].legend(fontsize=9)
     ax[1].plot(t,command-omega,
-               label="Erreur de suivi instantanée ω_cmd - ω")
+               label="Instantaneous tracking error ω_cmd - ω")
     ax[1].plot(t,cfg.spinup_target_spin-omega,ls="--",
-               label="Écart à la cible finale Ω - ω")
-    ax[1].set(ylabel="Écart angulaire [rad/s]",
-              title="Retard lié aux constantes de temps choisies")
+               label="Difference to final target Ω - ω")
+    ax[1].set(ylabel="Angular-speed difference [rad/s]",
+              title="Lag induced by the chosen time constants")
     ax[1].legend(fontsize=9)
     ax[2].plot(t,omega-ideal_spin,
-               label="Modèle couplé - approximation à inertie constante")
+               label="Coupled model - constant-inertia approximation")
     ax[2].axhline(0,ls=":",lw=1)
-    ax[2].set(ylabel="Écart [rad/s]",xlabel="Temps [s]",
-              title="Zoom sur l'écart réel − référence (échelle verticale adaptée)")
+    ax[2].set(ylabel="Difference [rad/s]",xlabel="Time [s]",
+              title="Actual minus reference: enlarged vertical scale")
     ax[2].legend(fontsize=9)
     for axes in ax: axes.grid(alpha=.3)
-    fig.suptitle("La réponse idéale n'est PAS une solution exacte du modèle couplé",
+    fig.suptitle("The idealized response is NOT an exact solution of the coupled model",
                  fontsize=13)
     tracking_figure="18_spinup_tracking_reference.png"
     fig.savefig(folder/tracking_figure,dpi=160);plt.close(fig)
@@ -1409,15 +1409,15 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
     momentum_ledger=momentum_change-applied
     fig,ax=plt.subplots(2,1,figsize=(11,8),sharex=True,
                         constrained_layout=True)
-    ax[0].plot(t,momentum_change,label="Pθ(t) - Pθ(0), calculé")
+    ax[0].plot(t,momentum_change,label="Pθ(t) - Pθ(0), computed")
     ax[0].plot(t,applied,ls="--",
-               label="Intégrale du couple extérieur - eθ")
-    ax[0].set(ylabel="Moment cinétique [kg m²/s]",
-              title="Équation canonique de rotation")
+               label="Integral of external torque minus eθ")
+    ax[0].set(ylabel="Angular momentum [kg m²/s]",
+              title="Canonical rotational equation")
     ax[0].legend(fontsize=9)
-    ax[1].plot(t,momentum_ledger,label="Différence aux états acceptés")
-    ax[1].set(xlabel="Temps [s]",ylabel="Écart [kg m²/s]",
-              title="Défaut de quadrature temporelle, pas une force de paroi")
+    ax[1].plot(t,momentum_ledger,label="Difference at accepted states")
+    ax[1].set(xlabel="Time [s]",ylabel="Difference [kg m²/s]",
+              title="Time-quadrature defect, not a wall force")
     ax[1].legend(fontsize=9)
     for axes in ax:axes.grid(alpha=.3)
     momentum_figure="17_spinup_angular_momentum_ledger.png"
@@ -1429,18 +1429,18 @@ def render_spinup_evidence(data: dict[str, np.ndarray], cfg: Physics,
                        num=min(len(t),gif_frames),dtype=int))
         fig,ax=plt.subplots(figsize=(11,6),constrained_layout=True)
         simulated,=ax.plot(xi,1e3*(h[0]-m_depth),
-                           lw=2,label="Surface calculée")
+                           lw=2,label="Simulated free surface")
         instantaneous,=ax.plot(xi,1e3*(ref_current[0]-m_depth),
-                               ls="--",label="Équilibre pour ω(t)")
+                               ls="--",label="Equilibrium for ω(t)")
         ax.plot(xi,1e3*(ref_target-m_depth),ls=":",
-                label="Parabole cible")
+                label="Target parabola")
         ybounds=np.concatenate([1e3*(h-m_depth).ravel(),
                                 1e3*(ref_target-m_depth)])
         low,high=float(np.min(ybounds)),float(np.max(ybounds))
         padding=max(1.,.1*(high-low))
         ax.set(xlim=(xi[0],xi[-1]),ylim=(low-padding,high+padding),
                xlabel="Position ξ [m]",
-               ylabel="Déformation h - h̄ [mm]")
+               ylabel="Free-surface deformation h - h̄ [mm]")
         ax.legend(loc="best",fontsize=9);ax.grid(alpha=.3)
         title=ax.set_title("")
         def update(k):
@@ -1471,14 +1471,14 @@ def render_spinup_form_comparison(direct: dict, resistive: dict,
         raise ValueError("Spin-up viscous comparison: time grids differ")
     fig,ax=plt.subplots(2,1,figsize=(11,8),sharex=True,
                         constrained_layout=True)
-    for rows,label in ((a,"Terme faible direct"),
-                       (b,"Port résistif explicite")):
+    for rows,label in ((a,"Direct weak viscous term"),
+                       (b,"Explicit resistive port")):
         ax[0].plot(ta,1e3*np.asarray(
             rows["spinup_profile_rms_current_parabola_m"]),label=label)
         ax[1].plot(ta,rows["omega"],label=label)
-    ax[0].set(ylabel="Erreur RMS de hauteur [mm]",
-              title="Deux réalisations visqueuses dans la même méthode PFEM")
-    ax[1].set(xlabel="Temps [s]",ylabel="ω [rad/s]")
+    ax[0].set(ylabel="Free-surface RMS error [mm]",
+              title="Two viscous realizations within the same PFEM discretization")
+    ax[1].set(xlabel="Time [s]",ylabel="ω [rad/s]")
     for axes in ax:
         axes.legend();axes.grid(alpha=.3)
     name="15_spinup_direct_resistive_port_parity.png"
@@ -1541,8 +1541,8 @@ def render_spinup_startup_comparison(reference_dir: Path,
     if s0==s1:
         raise ValueError("Startup comparison requires DIFFERENT actual BDF schedules")
     fig,ax=plt.subplots(2,2,figsize=(14,9),constrained_layout=True)
-    for saved,label in ((old,f"BDF2 démarrage {s0}"),
-                        (new,f"BDF2 démarrage {s1}")):
+    for saved,label in ((old,f"BDF2 startup {s0}"),
+                        (new,f"BDF2 startup {s1}")):
         t=np.asarray(saved["time"])
         e=1e3*np.asarray(saved["energy_ledger"])
         ax[0,0].plot(t,e,label=label)
@@ -1550,19 +1550,19 @@ def render_spinup_startup_comparison(reference_dir: Path,
         ax[1,0].plot(t,1e3*np.asarray(
             saved["spinup_profile_rms_current_parabola_m"]),label=label)
         ax[1,1].plot(t,saved["omega"],label=label)
-    ax[0,0].set(title="Défaut énergétique cumulé (états acceptés)",
-                ylabel="Bilan trapézoïdal [mJ]")
-    ax[0,1].set(title="Zoom sur le démarrage",
-                ylabel="Défaut énergétique [mJ]",
+    ax[0,0].set(title="Cumulative energy-ledger defect (accepted states)",
+                ylabel="Trapezoidal ledger [mJ]")
+    ax[0,1].set(title="Startup close-up",
+                ylabel="Energy-ledger defect [mJ]",
                 xlim=(0,min(float(old["time"][-1]),
                             10*float(np.median(np.diff(old["time"]))))))
-    ax[1,0].set(title="Écart à la parabole de ω(t)",
-                xlabel="Temps [s]",ylabel="RMS [mm]")
-    ax[1,1].set(title="Vitesse angulaire réellement obtenue",
-                xlabel="Temps [s]",ylabel="ω [rad/s]")
+    ax[1,0].set(title="Deviation from the parabola at ω(t)",
+                xlabel="Time [s]",ylabel="RMS [mm]")
+    ax[1,1].set(title="Actual angular speed attained",
+                xlabel="Time [s]",ylabel="ω [rad/s]")
     for axes in ax.ravel():
         axes.grid(alpha=.3);axes.legend(fontsize=8)
-    fig.suptitle("Comparaison de démarrages BDF2 sur le MÊME essai physique",
+    fig.suptitle("BDF2 startup schedules compared for the SAME physical case",
                  fontsize=14)
     name="16_spinup_bdf2_startup_comparison.png"
     fig.savefig(Path(new_dir)/name,dpi=180);plt.close(fig)
@@ -1688,10 +1688,10 @@ def main(argv=None):
             marker='<!-- SPINUP_BDF2_COMPARISON -->'
             if marker not in body:
                 body=body.replace('</body>',
-                    marker+'<section><h2>Démarrage BDF2 : comparaison</h2>'
-                    +f'<img src="{figure}" alt="Comparaison des deux calendriers BDF2">'
-                    +'<p>Défaut énergétique aux états acceptés (trapèzes) ; '
-                    +'aucune solution exacte ni dérivée interne PETSc présumée.</p>'
+                    marker+'<section><h2>BDF2 startup comparison</h2>'
+                    +f'<img src="{figure}" alt="Comparison of two BDF2 startup schedules">'
+                    +'<p>Energy-ledger defect at accepted states (trapezoidal); '
+                    +'no exact solution or internal PETSc stage derivative assumed.</p>'
                     +'</section></body>',1)
                 page.write_text(body,encoding='utf-8')
             result["figures"]=manifest["figures"]
